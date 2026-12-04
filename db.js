@@ -7,7 +7,15 @@ function env(key) {
     return value.replace(/^["']|["']$/g, '');
 }
 
-const databaseUrl = env('DATABASE_URL');
+// node-pg does not need channel_binding; it can break connections on some setups
+function normalizeDatabaseUrl(url) {
+    if (!url) return url;
+    return url
+        .replace(/([?&])channel_binding=require&?/, '$1')
+        .replace(/[?&]$/, '');
+}
+
+const databaseUrl = normalizeDatabaseUrl(env('DATABASE_URL'));
 const useSsl = Boolean(databaseUrl) || process.env.NODE_ENV === 'production' || env('DB_SSL') === 'true';
 
 const pool = new Pool(databaseUrl
