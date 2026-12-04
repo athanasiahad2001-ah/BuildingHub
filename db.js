@@ -33,6 +33,28 @@ const pool = new Pool(databaseUrl
     }
 );
 
+function describeDatabaseTarget(url) {
+    try {
+        const parsed = new URL(url);
+        const password = decodeURIComponent(parsed.password);
+        return {
+            host: parsed.hostname,
+            user: decodeURIComponent(parsed.username),
+            database: parsed.pathname,
+            passwordLength: password.length,
+            passwordFingerprint: require('crypto').createHash('sha256').update(password).digest('hex').slice(0, 8)
+        };
+    } catch (err) {
+        return { parseError: err.message };
+    }
+}
+
+if (databaseUrl) {
+    console.log('DATABASE_URL target:', JSON.stringify(describeDatabaseTarget(databaseUrl)));
+} else {
+    console.log('DATABASE_URL is not set; using DB_* variables (host=' + env('DB_HOST') + ', user=' + env('DB_USER') + ')');
+}
+
 pool.on('connect', () => {
     console.log('PostgreSQL database pool connected successfully.');
 });
