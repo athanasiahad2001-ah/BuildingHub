@@ -1,0 +1,811 @@
+// Global State
+let isLoginMode = true;
+let currentView = 'home';
+let selectedBuildingId = null;
+let selectedBuildingName = null;
+let assignApartmentId = null;
+let assignApartmentLabel = null;
+
+// UI Elements
+const formTitle = document.getElementById('form-title');
+const authForm = document.getElementById('auth-form');
+const submitBtn = document.getElementById('submit-btn');
+const toggleLink = document.getElementById('toggle-link');
+const toggleMessage = document.getElementById('toggle-message');
+const authMessage = document.getElementById('auth-message');
+const authScreen = document.getElementById('auth-screen');
+const dashboardScreen = document.getElementById('dashboard-screen');
+const userNameDisplay = document.getElementById('user-name-display');
+const userRoleDisplay = document.getElementById('user-role-display');
+const userAvatar = document.getElementById('user-avatar');
+const logoutBtn = document.getElementById('logout-btn');
+const pageContent = document.getElementById('page-content');
+const pageTitle = document.getElementById('page-title');
+const sidebarNav = document.getElementById('sidebar-nav');
+const topbarActions = document.getElementById('topbar-actions');
+
+// --- API Helper ---
+function getToken() {
+    return localStorage.getItem('authToken');
+}
+
+async function apiFetch(url, options = {}) {
+    const token = getToken();
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(url, { ...options, headers });
+    const contentType = response.headers.get('content-type');
+    if (!contentType || !contentType.includes('application/json')) {
+        throw new Error('Server error. Check backend logs.');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Request failed.');
+    return data;
+}
+
+function decodeJwtPayload(token) {
+    try {
+        const base64Url = token.split('.')[1];
+        const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+        const jsonPayload = decodeURIComponent(
+            atob(base64).split('').map(c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+        );
+        return JSON.parse(jsonPayload);
+    } catch (e) {
+        return {};
+    }
+}
+
+function showLoading() {
+    pageContent.innerHTML = `
+        <div class="loading"><div class="spinner"></div> Loading...</div>
+    `;
+}
+
+function openModal(id) {
+    document.getElementById(id)?.classList.add('open');
+}
+
+function closeModal(id) {
+    document.getElementById(id)?.classList.remove('open');
+}
+
+// --- Auth ---
+function handleToggleClick() {
+    isLoginMode = !isLoginMode;
+    clearMessages();
+    if (isLoginMode) {
+        formTitle.innerText = 'Sign In';
+        submitBtn.innerText = 'Sign In';
+        toggleMessage.innerHTML = `Don't have an account? <span id="toggle-link">Register here</span>`;
+    } else {
+        formTitle.innerText = 'Register';
+        submitBtn.innerText = 'Register';
+        toggleMessage.innerHTML = `Already have an account? <span id="toggle-link">Login here</span>`;
+    }
+    document.getElementById('toggle-link').addEventListener('click', handleToggleClick);
+}
+
+if (toggleLink) toggleLink.addEventListener('click', handleToggleClick);
+
+function clearMessages() {
+    if (authMessage) {
+        authMessage.innerText = '';
+        authMessage.className = '';
+        authMessage.style.display = 'none';
+    }
+}
+
+function showMessage(text, isSuccess) {
+    if (authMessage) {
+        authMessage.innerText = text;
+        authMessage.className = isSuccess ? 'msg-success' : 'msg-error';
+        authMessage.style.display = 'block';
+    }
+}
+
+authForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    clearMessages();
+    const username = document.getElementById('username').value;
+    const password = document.getElementById('password').value;
+    const endpoint = isLoginMode ? '/api/login' : '/api/register';
+
+    try {
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+        const contentType = response.headers.get('content-type');
+        if (!contentType || !contentType.includes('application/json')) {
+            throw new Error('Server error. Check backend logs.');
+        }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Server processing error.');
+
+        if (isLoginMode) {
+            showMessage('Login successful! Syncing session...', true);
+            localStorage.setItem('authToken', data.token);
+            setTimeout(() => window.location.reload(), 800);
+        } else {
+            showMessage('Registration successful!', true);
+            setTimeout(() => handleToggleClick(), 2000);
+        }
+        authForm.reset();
+    } catch (err) {
+        showMessage(err.message, false);
+    }
+});
+
+// --- Sidebar ---
+function renderSidebarToolbar(userRole) {
+    if (!sidebarNav) return;
+
+    const ownerCategories = [
+        { id: 'home', label: 'Home Feed', icon: '🏠' },
+        { id: 'community', label: 'Community', icon: '💬' },
+        { id: 'expenses', label: 'Expenses', icon: '💰' },
+        { id: 'personal', label: 'Personal Details', icon: '👤' },
+        { id: 'news', label: 'Important News', icon: '📰' },
+        { id: 'payments', label: 'Payments', icon: '💳' }
+    ];
+
+    const adminCategories = [
+        { id: 'admin-home', label: 'Admin Dashboard', icon: '📊' },
+        { id: 'admin-buildings', label: 'Buildings', icon: '🏢' }
+    ];
+
+    const categories = userRole === 'admin' ? adminCategories : ownerCategories;
+    sidebarNav.innerHTML = `<div class="sidebar-section-label">${userRole === 'admin' ? 'Admin' : 'Portal Nav'}</div>`;
+
+    categories.forEach(cat => {
+        const item = document.createElement('a');
+        item.className = `nav-item ${currentView === cat.id ? 'active' : ''}`;
+        item.href = '#';
+        item.innerHTML = `<span>${cat.icon}</span> <span>${cat.label}</span>`;
+        item.addEventListener('click', (e) => {
+            e.preventDefault();
+            currentView = cat.id;
+            document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+            item.classList.add('active');
+            switchDashboardView(userRole);
+        });
+        sidebarNav.appendChild(item);
+    });
+}
+
+// --- Owner Views ---
+async function renderOwnerHome() {
+    pageTitle.innerText = 'Home Dashboard';
+    topbarActions.innerHTML = '';
+    const data = await apiFetch('/api/portal/home');
+
+    const statusBadge = data.paidThisMonth
+        ? `<span class="badge badge-green">✅ Paid</span>`
+        : `<span class="badge badge-red">⚠️ Unpaid</span>`;
+
+    const statusNotice = data.paidThisMonth
+        ? `<p style="color:var(--grey-600);font-size:14px;margin-top:10px;">Your building expenses for this month are settled.</p>`
+        : `<p style="color:var(--red);font-weight:600;font-size:14px;margin-top:10px;">Outstanding balance: ${data.expensesAmount}</p>`;
+
+    let newsHtml = '';
+    (data.news || []).forEach(item => {
+        newsHtml += `
+            <div style="margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--grey-100);">
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+                    <strong style="color:var(--navy);font-size:14px;">${item.title}</strong>
+                    <span style="font-size:11px;color:var(--grey-400);">${item.date}</span>
+                </div>
+                <p style="color:var(--grey-600);font-size:13px;margin:0;">${item.text}</p>
+            </div>`;
+    });
+    if (!newsHtml) newsHtml = '<p style="color:var(--grey-400);font-size:13px;">No updates yet.</p>';
+
+    const today = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
+    pageContent.innerHTML = `
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon blue">📅</div>
+                <div class="stat-info">
+                    <div class="stat-value" style="font-size:14px;">${today}</div>
+                    <div class="stat-label">Today</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon ${data.paidThisMonth ? 'green' : 'red'}">${data.paidThisMonth ? '✅' : '⌛'}</div>
+                <div class="stat-info">
+                    <div class="stat-value" style="font-size:16px;">${data.paidThisMonth ? 'Cleared' : data.expensesAmount}</div>
+                    <div class="stat-label">${data.buildingName || 'Your building'}</div>
+                </div>
+            </div>
+        </div>
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;">
+            <div class="card">
+                <div class="card-header"><span class="card-title">Latest Building Updates</span></div>
+                <div class="card-body">${newsHtml}</div>
+            </div>
+            <div class="card">
+                <div class="card-header"><span class="card-title">Payment Status</span></div>
+                <div class="card-body" style="text-align:center;">${statusBadge}${statusNotice}</div>
+            </div>
+        </div>`;
+}
+
+async function renderOwnerPersonal() {
+    pageTitle.innerText = 'Personal Details';
+    topbarActions.innerHTML = '';
+    const result = await apiFetch('/api/portal/personal');
+    const d = result.data;
+    pageContent.innerHTML = `
+        <div class="card" style="max-width:600px;">
+            <div class="card-header"><span class="card-title">Your Profile</span></div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+                <p><strong>Username:</strong> ${d.username}</p>
+                <p><strong>Building:</strong> ${d.building}</p>
+                <p><strong>Unit:</strong> ${d.unit}</p>
+                <p><strong>Size:</strong> ${d.size}</p>
+                <p><strong>Address:</strong> ${d.address}</p>
+                <p><strong>Role:</strong> <span class="badge badge-grey">${d.role}</span></p>
+            </div>
+        </div>`;
+}
+
+async function renderOwnerExpenses() {
+    pageTitle.innerText = 'Property Expenses';
+    topbarActions.innerHTML = `
+        <select id="filter-year" class="btn btn-ghost btn-sm" style="padding:6px 10px;">
+            ${[2024, 2025, 2026, 2027].map(y => `<option value="${y}" ${y === new Date().getFullYear() ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
+        <select id="filter-month" class="btn btn-ghost btn-sm" style="padding:6px 10px;">
+            <option value="">All months</option>
+            ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m,i) =>
+                `<option value="${i+1}" ${i+1 === new Date().getMonth()+1 ? 'selected' : ''}>${m}</option>`
+            ).join('')}
+        </select>
+        <button class="btn btn-primary btn-sm" id="btn-filter-expenses">Filter</button>`;
+
+    await loadExpenseList();
+
+    document.getElementById('btn-filter-expenses')?.addEventListener('click', loadExpenseList);
+}
+
+async function loadExpenseList() {
+    const year = document.getElementById('filter-year')?.value;
+    const month = document.getElementById('filter-month')?.value;
+    let url = '/api/portal/expenses?';
+    if (year) url += `year=${year}&`;
+    if (month) url += `month=${month}`;
+
+    const result = await apiFetch(url);
+    let listHtml = '';
+    if (result.data?.length) {
+        result.data.forEach(row => {
+            listHtml += `
+                <div style="display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid var(--grey-100);">
+                    <span style="font-size:14px;">${row.item}</span>
+                    <strong>${row.amount}</strong>
+                </div>`;
+        });
+    } else {
+        listHtml = '<p class="empty-state">No expenses found for this period.</p>';
+    }
+
+    const existing = document.getElementById('expense-list');
+    if (existing) {
+        existing.innerHTML = listHtml;
+    } else {
+        pageContent.innerHTML = `
+            <div class="card" style="max-width:700px;">
+                <div class="card-header"><span class="card-title">${result.buildingName || 'Building'} — Your Share</span></div>
+                <div class="card-body" id="expense-list" style="padding:8px;">${listHtml}</div>
+            </div>`;
+    }
+}
+
+async function renderOwnerPayments() {
+    pageTitle.innerText = 'My Payments';
+    topbarActions.innerHTML = '';
+    const result = await apiFetch('/api/portal/payments');
+
+    let listHtml = '';
+    if (result.data?.length) {
+        listHtml = `<table><thead><tr><th>Period</th><th>Due</th><th>Paid</th><th>Status</th></tr></thead><tbody>`;
+        result.data.forEach(row => {
+            const badge = row.status === 'paid' ? 'badge-green' : row.status === 'partial' ? 'badge-amber' : 'badge-red';
+            listHtml += `<tr>
+                <td>${row.item}</td><td>${row.amount}</td><td>${row.paid}</td>
+                <td><span class="badge ${badge}">${row.status}</span></td>
+            </tr>`;
+        });
+        listHtml += '</tbody></table>';
+    } else {
+        listHtml = '<p class="empty-state">No payment records yet.</p>';
+    }
+
+    pageContent.innerHTML = `
+        <div class="card">
+            <div class="card-header"><span class="card-title">Payment History</span></div>
+            <div class="card-body table-wrap">${listHtml}</div>
+        </div>`;
+}
+
+async function renderOwnerNews() {
+    pageTitle.innerText = 'Important News';
+    topbarActions.innerHTML = '';
+    const result = await apiFetch('/api/portal/news');
+
+    let html = '';
+    (result.data || []).forEach(item => {
+        html += `
+            <div style="padding:16px;border-bottom:1px solid var(--grey-100);">
+                <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+                    <strong>${item.title}</strong>
+                    <span style="font-size:12px;color:var(--grey-400);">${item.date}</span>
+                </div>
+                <p style="font-size:13px;color:var(--grey-600);margin:0;">${item.text}</p>
+            </div>`;
+    });
+    if (!html) html = '<p class="empty-state">No announcements yet.</p>';
+
+    pageContent.innerHTML = `
+        <div class="card" style="max-width:700px;">
+            <div class="card-header"><span class="card-title">Building Announcements & Maintenance</span></div>
+            <div class="card-body" style="padding:0;">${html}</div>
+        </div>`;
+}
+
+async function renderCommunity(buildingId) {
+    pageTitle.innerText = 'Community Board';
+    const result = await apiFetch('/api/portal/community');
+    const bid = buildingId || result.buildingId;
+
+    if (!bid) {
+        pageContent.innerHTML = `<p class="empty-state">No building assigned. Contact your admin.</p>`;
+        return;
+    }
+
+    let messagesHtml = '';
+    (result.data || []).forEach(msg => {
+        const time = new Date(msg.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        messagesHtml += `
+            <div style="padding:12px 16px;border-bottom:1px solid var(--grey-100);">
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+                    <strong style="font-size:13px;color:var(--navy);">${msg.username}</strong>
+                    <span style="font-size:11px;color:var(--grey-400);">${time}</span>
+                </div>
+                <p style="font-size:14px;margin:0;color:var(--grey-800);">${escapeHtml(msg.content)}</p>
+            </div>`;
+    });
+    if (!messagesHtml) messagesHtml = '<p style="padding:20px;color:var(--grey-400);text-align:center;">No messages yet. Start the conversation!</p>';
+
+    pageContent.innerHTML = `
+        <div class="card" style="max-width:700px;">
+            <div class="card-header">
+                <span class="card-title">${result.buildingName || 'Building'} Community</span>
+            </div>
+            <div id="messages-list" style="max-height:400px;overflow-y:auto;">${messagesHtml}</div>
+            <div class="card-body" style="border-top:1px solid var(--grey-100);">
+                <div class="form-group" style="margin-bottom:10px;">
+                    <textarea id="new-message" rows="2" placeholder="Write a message to your neighbors..." style="resize:vertical;"></textarea>
+                </div>
+                <button class="btn btn-primary btn-sm" id="btn-send-message">Send Message</button>
+            </div>
+        </div>`;
+
+    document.getElementById('btn-send-message').addEventListener('click', async () => {
+        const content = document.getElementById('new-message').value.trim();
+        if (!content) return;
+        try {
+            await apiFetch(`/api/buildings/${bid}/messages`, {
+                method: 'POST',
+                body: JSON.stringify({ content })
+            });
+            document.getElementById('new-message').value = '';
+            await renderCommunity(bid);
+        } catch (err) {
+            alert(err.message);
+        }
+    });
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// --- Admin Views ---
+async function renderAdminHome() {
+    pageTitle.innerText = 'Admin Dashboard';
+    topbarActions.innerHTML = '';
+    const data = await apiFetch('/api/portal/home');
+    const s = data.stats;
+
+    pageContent.innerHTML = `
+        <div class="stats-grid">
+            <div class="stat-card"><div class="stat-icon blue">🏢</div><div class="stat-info"><div class="stat-value">${s.buildings}</div><div class="stat-label">Buildings</div></div></div>
+            <div class="stat-card"><div class="stat-icon amber">🚪</div><div class="stat-info"><div class="stat-value">${s.apartments}</div><div class="stat-label">Apartments</div></div></div>
+            <div class="stat-card"><div class="stat-icon green">👥</div><div class="stat-info"><div class="stat-value">${s.residents}</div><div class="stat-label">Residents</div></div></div>
+            <div class="stat-card"><div class="stat-icon red">💰</div><div class="stat-info"><div class="stat-value">€${parseFloat(s.month_expenses).toFixed(2)}</div><div class="stat-label">This Month</div></div></div>
+        </div>
+        <div class="card">
+            <div class="card-header"><span class="card-title">Quick Start</span></div>
+            <div class="card-body">
+                <p style="font-size:14px;color:var(--grey-600);margin-bottom:12px;">Manage your buildings from the Buildings tab. Add apartments, assign owners, record expenses, and approve payments.</p>
+                <button class="btn btn-primary btn-sm" id="goto-buildings">Go to Buildings</button>
+            </div>
+        </div>`;
+
+    document.getElementById('goto-buildings').addEventListener('click', () => {
+        currentView = 'admin-buildings';
+        document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+        switchDashboardView('admin');
+    });
+}
+
+async function renderAdminBuildings() {
+    pageTitle.innerText = selectedBuildingId ? selectedBuildingName : 'Buildings';
+    topbarActions.innerHTML = selectedBuildingId
+        ? `<button class="btn btn-ghost btn-sm" id="btn-back-buildings">← All Buildings</button>`
+        : `<button class="btn btn-primary btn-sm" id="btn-new-building">+ Add Building</button>`;
+
+    if (selectedBuildingId) {
+        await renderBuildingDetail(selectedBuildingId);
+    } else {
+        await renderBuildingsList();
+    }
+
+    document.getElementById('btn-new-building')?.addEventListener('click', () => openModal('modal-create-building'));
+    document.getElementById('btn-back-buildings')?.addEventListener('click', () => {
+        selectedBuildingId = null;
+        selectedBuildingName = null;
+        renderAdminBuildings();
+    });
+}
+
+async function renderBuildingsList() {
+    const buildings = await apiFetch('/api/buildings');
+
+    if (!buildings.length) {
+        pageContent.innerHTML = `
+            <div class="empty-state">
+                <h3>No buildings yet</h3>
+                <p>Create your first building to get started.</p>
+                <button class="btn btn-primary" style="margin-top:16px;" id="btn-new-building-empty">+ Add Building</button>
+            </div>`;
+        document.getElementById('btn-new-building-empty')?.addEventListener('click', () => openModal('modal-create-building'));
+        return;
+    }
+
+    let html = '<div class="buildings-grid">';
+    buildings.forEach(b => {
+        html += `
+            <div class="building-card" data-id="${b.id}" data-name="${escapeHtml(b.name)}">
+                <div class="building-card-header">
+                    <div class="building-card-icon">🏢</div>
+                    <h3>${escapeHtml(b.name)}</h3>
+                    <p>${escapeHtml(b.address || 'No address')}</p>
+                </div>
+                <div class="building-card-footer">
+                    <button class="btn btn-primary btn-sm btn-manage" data-id="${b.id}" data-name="${escapeHtml(b.name)}">Manage</button>
+                    <button class="btn btn-danger btn-sm btn-delete-building" data-id="${b.id}">Delete</button>
+                </div>
+            </div>`;
+    });
+    html += '</div>';
+    pageContent.innerHTML = html;
+
+    document.querySelectorAll('.btn-manage').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectedBuildingId = parseInt(btn.dataset.id);
+            selectedBuildingName = btn.dataset.name;
+            renderAdminBuildings();
+        });
+    });
+
+    document.querySelectorAll('.btn-delete-building').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!confirm('Delete this building and all its data?')) return;
+            try {
+                await apiFetch(`/api/buildings/${btn.dataset.id}`, { method: 'DELETE' });
+                renderAdminBuildings();
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+}
+
+async function renderBuildingDetail(buildingId) {
+    const [building, apartments, expenses, payments, categories] = await Promise.all([
+        apiFetch(`/api/buildings/${buildingId}`),
+        apiFetch(`/api/buildings/${buildingId}/apartments`),
+        apiFetch(`/api/buildings/${buildingId}/expenses`),
+        apiFetch(`/api/buildings/${buildingId}/payments`),
+        apiFetch('/api/expense-categories')
+    ]);
+
+    selectedBuildingName = building.name;
+    pageTitle.innerText = building.name;
+
+    let aptRows = '';
+    apartments.forEach(a => {
+        aptRows += `<tr>
+            <td>${escapeHtml(a.unit_label)}</td>
+            <td>${a.size_sqm} m²</td>
+            <td>${a.owner_username || '<span class="badge badge-amber">Unassigned</span>'}</td>
+            <td class="action-cell">
+                <button class="btn btn-ghost btn-sm btn-assign" data-id="${a.id}" data-label="${escapeHtml(a.unit_label)}">Assign</button>
+                <button class="btn btn-danger btn-sm btn-delete-apt" data-id="${a.id}">Delete</button>
+            </td>
+        </tr>`;
+    });
+
+    let expenseRows = '';
+    expenses.slice(0, 10).forEach(e => {
+        expenseRows += `<tr>
+            <td>${new Date(e.period).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</td>
+            <td>${escapeHtml(e.category_name)}</td>
+            <td>€${parseFloat(e.amount).toFixed(2)}</td>
+            <td>${escapeHtml(e.description || '—')}</td>
+        </tr>`;
+    });
+
+    let paymentRows = '';
+    payments.forEach(p => {
+        const badge = p.status === 'paid' ? 'badge-green' : p.status === 'partial' ? 'badge-amber' : 'badge-red';
+        paymentRows += `<tr>
+            <td>${escapeHtml(p.unit_label)}</td>
+            <td>${p.owner_username || '—'}</td>
+            <td>${new Date(p.period).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</td>
+            <td>€${parseFloat(p.amount_due).toFixed(2)}</td>
+            <td>€${parseFloat(p.amount_paid).toFixed(2)}</td>
+            <td><span class="badge ${badge}">${p.status}</span></td>
+            <td>${p.status !== 'paid' ? `<button class="btn btn-primary btn-sm btn-approve-pay" data-id="${p.id}" data-due="${p.amount_due}">Mark Paid</button>` : '—'}</td>
+        </tr>`;
+    });
+
+    const categoryOptions = categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    const periodDefault = new Date().toISOString().slice(0, 7) + '-01';
+
+    pageContent.innerHTML = `
+        <div class="breadcrumb">
+            <span id="crumb-buildings">Buildings</span>
+            <span class="sep">/</span>
+            <span class="current">${escapeHtml(building.name)}</span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:24px;">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Apartments (${apartments.length})</span>
+                    <button class="btn btn-primary btn-sm" id="btn-add-apartment">+ Add</button>
+                </div>
+                <div class="card-body table-wrap">
+                    <table><thead><tr><th>Unit</th><th>Size</th><th>Owner</th><th>Actions</th></tr></thead>
+                    <tbody>${aptRows || '<tr><td colspan="4" style="text-align:center;color:var(--grey-400);">No apartments yet</td></tr>'}</tbody></table>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><span class="card-title">Add Expense</span></div>
+                <div class="card-body">
+                    <div class="form-group"><label>Category</label><select id="expense-category">${categoryOptions}</select></div>
+                    <div class="form-group"><label>Amount (€)</label><input type="number" id="expense-amount" min="0.01" step="0.01" placeholder="e.g. 500"></div>
+                    <div class="form-group"><label>Period (month)</label><input type="date" id="expense-period" value="${periodDefault}"></div>
+                    <div class="form-group"><label>Description</label><input type="text" id="expense-desc" placeholder="e.g. Elevator maintenance"></div>
+                    <button class="btn btn-primary btn-sm" id="btn-add-expense">Add Expense & Split to Units</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" style="margin-bottom:24px;">
+            <div class="card-header"><span class="card-title">Recent Expenses</span></div>
+            <div class="card-body table-wrap">
+                <table><thead><tr><th>Period</th><th>Category</th><th>Amount</th><th>Description</th></tr></thead>
+                <tbody>${expenseRows || '<tr><td colspan="4" style="text-align:center;color:var(--grey-400);">No expenses yet</td></tr>'}</tbody></table>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><span class="card-title">Payments — Approve / Record</span></div>
+            <div class="card-body table-wrap">
+                <table><thead><tr><th>Unit</th><th>Owner</th><th>Period</th><th>Due</th><th>Paid</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>${paymentRows || '<tr><td colspan="7" style="text-align:center;color:var(--grey-400);">No payments yet — add an expense first</td></tr>'}</tbody></table>
+            </div>
+        </div>`;
+
+    document.getElementById('crumb-buildings')?.addEventListener('click', () => {
+        selectedBuildingId = null;
+        renderAdminBuildings();
+    });
+
+    document.getElementById('btn-add-apartment')?.addEventListener('click', () => openModal('modal-add-apartment'));
+
+    document.getElementById('btn-add-expense')?.addEventListener('click', async () => {
+        const category_id = document.getElementById('expense-category').value;
+        const amount = document.getElementById('expense-amount').value;
+        const period = document.getElementById('expense-period').value;
+        const description = document.getElementById('expense-desc').value;
+        if (!amount || !period) return alert('Amount and period are required.');
+        try {
+            await apiFetch(`/api/buildings/${buildingId}/expenses`, {
+                method: 'POST',
+                body: JSON.stringify({ category_id, amount, period, description })
+            });
+            renderBuildingDetail(buildingId);
+        } catch (err) {
+            alert(err.message);
+        }
+    });
+
+    document.querySelectorAll('.btn-assign').forEach(btn => {
+        btn.addEventListener('click', () => {
+            assignApartmentId = btn.dataset.id;
+            assignApartmentLabel = btn.dataset.label;
+            document.getElementById('assign-apt-label').innerText = assignApartmentLabel;
+            document.getElementById('input-owner-username').value = '';
+            openModal('modal-assign-owner');
+        });
+    });
+
+    document.querySelectorAll('.btn-delete-apt').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (!confirm('Delete this apartment?')) return;
+            try {
+                await apiFetch(`/api/apartments/${btn.dataset.id}`, { method: 'DELETE' });
+                renderBuildingDetail(buildingId);
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-approve-pay').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            try {
+                await apiFetch(`/api/payments/${btn.dataset.id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ amount_paid: parseFloat(btn.dataset.due) })
+                });
+                renderBuildingDetail(buildingId);
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+}
+
+// --- Router ---
+async function switchDashboardView(userRole) {
+    showLoading();
+    try {
+        if (userRole === 'admin') {
+            if (currentView === 'admin-home') await renderAdminHome();
+            else if (currentView === 'admin-buildings') await renderAdminBuildings();
+            else await renderAdminHome();
+        } else {
+            switch (currentView) {
+                case 'home': await renderOwnerHome(); break;
+                case 'personal': await renderOwnerPersonal(); break;
+                case 'expenses': await renderOwnerExpenses(); break;
+                case 'payments': await renderOwnerPayments(); break;
+                case 'news': await renderOwnerNews(); break;
+                case 'community': await renderCommunity(); break;
+                default: await renderOwnerHome();
+            }
+        }
+    } catch (err) {
+        console.error('View error:', err);
+        pageContent.innerHTML = `
+            <div style="padding:20px;background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;color:#991b1b;">
+                <strong>Could not load this view</strong>
+                <p style="margin:4px 0 0;font-size:13px;">${err.message}</p>
+            </div>`;
+    }
+}
+
+// --- Dashboard Entry ---
+async function loadDashboard() {
+    const token = getToken();
+    if (!token) {
+        if (authScreen) authScreen.style.display = 'flex';
+        if (dashboardScreen) dashboardScreen.style.display = 'none';
+        return;
+    }
+
+    try {
+        const response = await fetch('/api/dashboard', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!response.ok) {
+            localStorage.removeItem('authToken');
+            window.location.reload();
+            return;
+        }
+
+        const payload = decodeJwtPayload(token);
+        const userRole = payload.role || 'user';
+        const username = payload.username || 'Resident';
+
+        if (userRole === 'admin') currentView = 'admin-home';
+
+        if (authScreen) authScreen.style.display = 'none';
+        if (dashboardScreen) dashboardScreen.style.display = 'block';
+        if (userNameDisplay) userNameDisplay.innerText = username;
+        if (userRoleDisplay) userRoleDisplay.innerText = userRole;
+        if (userAvatar) userAvatar.innerText = username.charAt(0).toUpperCase();
+
+        renderSidebarToolbar(userRole);
+        switchDashboardView(userRole);
+    } catch (err) {
+        console.error('Dashboard error:', err);
+    }
+}
+
+// --- Modal Handlers ---
+document.querySelectorAll('[data-close]').forEach(btn => {
+    btn.addEventListener('click', () => closeModal(btn.dataset.close));
+});
+
+document.getElementById('btn-save-building')?.addEventListener('click', async () => {
+    const name = document.getElementById('input-building-name').value.trim();
+    const address = document.getElementById('input-building-address').value.trim();
+    if (!name) return alert('Building name is required.');
+    try {
+        await apiFetch('/api/buildings', { method: 'POST', body: JSON.stringify({ name, address }) });
+        closeModal('modal-create-building');
+        document.getElementById('input-building-name').value = '';
+        document.getElementById('input-building-address').value = '';
+        currentView = 'admin-buildings';
+        renderAdminBuildings();
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-save-apartment')?.addEventListener('click', async () => {
+    const unit_label = document.getElementById('input-apt-label').value.trim();
+    const size_sqm = document.getElementById('input-apt-size').value;
+    if (!unit_label || !size_sqm) return alert('Unit label and size are required.');
+    try {
+        await apiFetch(`/api/buildings/${selectedBuildingId}/apartments`, {
+            method: 'POST',
+            body: JSON.stringify({ unit_label, size_sqm })
+        });
+        closeModal('modal-add-apartment');
+        document.getElementById('input-apt-label').value = '';
+        document.getElementById('input-apt-size').value = '';
+        renderBuildingDetail(selectedBuildingId);
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-save-owner')?.addEventListener('click', async () => {
+    const username = document.getElementById('input-owner-username').value.trim();
+    if (!username) return alert('Username is required.');
+    try {
+        await apiFetch(`/api/apartments/${assignApartmentId}/assign-owner`, {
+            method: 'PUT',
+            body: JSON.stringify({ username })
+        });
+        closeModal('modal-assign-owner');
+        renderBuildingDetail(selectedBuildingId);
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+if (logoutBtn) {
+    logoutBtn.addEventListener('click', () => {
+        localStorage.removeItem('authToken');
+        window.location.reload();
+    });
+}
+
+loadDashboard();

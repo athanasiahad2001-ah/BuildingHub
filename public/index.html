@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BuildingHub — Property Management</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --navy: #0f2744;
+            --navy-light: #1a3a5c;
+            --amber: #f59e0b;
+            --amber-dark: #d97706;
+            --green: #10b981;
+            --red: #ef4444;
+            --blue: #3b82f6;
+            --grey-50: #f8fafc;
+            --grey-100: #f1f5f9;
+            --grey-200: #e2e8f0;
+            --grey-400: #94a3b8;
+            --grey-600: #475569;
+            --grey-800: #1e293b;
+            --white: #ffffff;
+            --sidebar-w: 240px;
+            --topbar-h: 60px;
+            --radius: 8px;
+            --shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.06);
+            --shadow-md: 0 4px 6px rgba(0,0,0,0.07), 0 2px 4px rgba(0,0,0,0.06);
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-size: 14px;
+            background: var(--grey-100);
+            color: var(--grey-800);
+            min-height: 100vh;
+        }
+
+        /* ===================== AUTH SCREEN ===================== */
+        #auth-screen {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, var(--navy) 0%, #1a3a5c 100%);
+        }
+
+        .auth-card {
+            background: var(--white);
+            border-radius: 12px;
+            padding: 40px;
+            width: 100%;
+            max-width: 400px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        .auth-logo {
+            text-align: center;
+            margin-bottom: 28px;
+        }
+
+        .auth-logo .logo-icon {
+            width: 48px;
+            height: 48px;
+            background: var(--navy);
+            border-radius: 10px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 10px;
+        }
+
+        .auth-logo .logo-icon svg { color: var(--amber); }
+        .auth-logo h1 { font-size: 20px; font-weight: 700; color: var(--navy); }
+        .auth-logo p { font-size: 13px; color: var(--grey-400); margin-top: 2px; }
+
+        .auth-card h2 { font-size: 18px; font-weight: 600; color: var(--grey-800); margin-bottom: 20px; text-align: center; }
+
+        .form-group { margin-bottom: 16px; }
+        .form-group label { display: block; font-size: 13px; font-weight: 500; color: var(--grey-600); margin-bottom: 6px; }
+
+        .form-group input, .form-group select, .form-group textarea {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1.5px solid var(--grey-200);
+            border-radius: var(--radius);
+            font-size: 14px;
+            color: var(--grey-800);
+            transition: border-color 0.15s;
+            background: var(--white);
+        }
+
+        .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+            outline: none;
+            border-color: var(--amber);
+            box-shadow: 0 0 0 3px rgba(245,158,11,0.12);
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 9px 16px;
+            border: none;
+            border-radius: var(--radius);
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .btn-primary { background: var(--amber); color: var(--navy); }
+        .btn-primary:hover { background: var(--amber-dark); }
+        .btn-danger { background: var(--red); color: white; }
+        .btn-danger:hover { background: #dc2626; }
+        .btn-ghost { background: transparent; color: var(--grey-600); border: 1.5px solid var(--grey-200); }
+        .btn-ghost:hover { background: var(--grey-100); }
+        .btn-sm { padding: 6px 12px; font-size: 13px; }
+        .btn-full { width: 100%; justify-content: center; }
+
+        .toggle-text { text-align: center; margin-top: 16px; font-size: 13px; color: var(--grey-400); }
+        .toggle-text span { color: var(--amber); cursor: pointer; font-weight: 500; }
+        .toggle-text span:hover { color: var(--amber-dark); }
+
+        #auth-message { margin-top: 14px; padding: 10px 14px; border-radius: var(--radius); display: none; font-size: 13px; text-align: center; }
+        .msg-success { background: #d1fae5; color: #065f46; border: 1px solid #a7f3d0; }
+        .msg-error { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+
+        /* ===================== DASHBOARD LAYOUT ===================== */
+        #dashboard-screen { display: none; min-height: 100vh; }
+
+        .layout { display: flex; min-height: 100vh; }
+
+        /* SIDEBAR */
+        .sidebar {
+            width: var(--sidebar-w);
+            background: var(--navy);
+            display: flex;
+            flex-direction: column;
+            position: fixed;
+            top: 0; left: 0; bottom: 0;
+            z-index: 100;
+        }
+
+        .sidebar-logo {
+            padding: 20px 20px 16px;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+        }
+
+        .sidebar-logo .logo-row { display: flex; align-items: center; gap: 10px; }
+
+        .sidebar-logo .logo-box {
+            width: 34px; height: 34px;
+            background: var(--amber);
+            border-radius: 7px;
+            display: flex; align-items: center; justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .sidebar-logo .logo-box svg { color: var(--navy); }
+        .sidebar-logo .logo-name { font-size: 15px; font-weight: 700; color: white; }
+        .sidebar-logo .logo-sub { font-size: 11px; color: rgba(255,255,255,0.4); margin-top: 1px; }
+
+        .sidebar-section-label {
+            padding: 16px 16px 6px;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: rgba(255,255,255,0.3);
+        }
+
+        .nav-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 9px 16px;
+            margin: 1px 8px;
+            border-radius: 7px;
+            cursor: pointer;
+            color: rgba(255,255,255,0.6);
+            font-size: 13.5px;
+            font-weight: 500;
+            transition: all 0.15s;
+            text-decoration: none;
+        }
+
+        .nav-item:hover { background: rgba(255,255,255,0.07); color: white; }
+        .nav-item.active { background: rgba(245,158,11,0.15); color: var(--amber); }
+        .nav-item.active svg { color: var(--amber); }
+        .nav-item svg { width: 17px; height: 17px; flex-shrink: 0; color: rgba(255,255,255,0.4); transition: color 0.15s; }
+        .nav-item:hover svg { color: rgba(255,255,255,0.8); }
+
+        .sidebar-footer {
+            margin-top: auto;
+            padding: 16px;
+            border-top: 1px solid rgba(255,255,255,0.08);
+        }
+
+        .user-pill {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .user-avatar {
+            width: 32px; height: 32px;
+            background: var(--amber);
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12px; font-weight: 700;
+            color: var(--navy);
+            flex-shrink: 0;
+        }
+
+        .user-info .user-name { font-size: 13px; font-weight: 600; color: white; }
+        .user-info .user-role { font-size: 11px; color: rgba(255,255,255,0.4); text-transform: capitalize; }
+
+        .logout-btn {
+            margin-left: auto;
+            background: none;
+            border: none;
+            color: rgba(255,255,255,0.35);
+            cursor: pointer;
+            padding: 4px;
+            border-radius: 4px;
+            transition: color 0.15s;
+        }
+        .logout-btn:hover { color: var(--red); }
+
+        /* MAIN AREA */
+        .main-wrap {
+            margin-left: var(--sidebar-w);
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+
+        .topbar {
+            height: var(--topbar-h);
+            background: var(--white);
+            border-bottom: 1px solid var(--grey-200);
+            display: flex;
+            align-items: center;
+            padding: 0 28px;
+            position: sticky;
+            top: 0;
+            z-index: 50;
+        }
+
+        .topbar h2 { font-size: 16px; font-weight: 600; color: var(--grey-800); }
+        .topbar-actions { margin-left: auto; display: flex; gap: 8px; }
+
+        .page-content { padding: 28px; flex: 1; }
+
+        /* CARDS */
+        .card {
+            background: var(--white);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            overflow: hidden;
+        }
+
+        .card-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--grey-100);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .card-title { font-size: 14px; font-weight: 600; color: var(--grey-800); }
+        .card-body { padding: 20px; }
+
+        /* STATS ROW */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+
+        .stat-card {
+            background: var(--white);
+            border-radius: var(--radius);
+            padding: 18px 20px;
+            box-shadow: var(--shadow);
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .stat-icon {
+            width: 42px; height: 42px;
+            border-radius: 9px;
+            display: flex; align-items: center; justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .stat-icon.amber { background: rgba(245,158,11,0.12); color: var(--amber); }
+        .stat-icon.green { background: rgba(16,185,129,0.12); color: var(--green); }
+        .stat-icon.red { background: rgba(239,68,68,0.12); color: var(--red); }
+        .stat-icon.blue { background: rgba(59,130,246,0.12); color: var(--blue); }
+
+        .stat-info .stat-value { font-size: 22px; font-weight: 700; color: var(--grey-800); line-height: 1; }
+        .stat-info .stat-label { font-size: 12px; color: var(--grey-400); margin-top: 3px; }
+
+        /* TABLE */
+        .table-wrap { overflow-x: auto; }
+
+        table { width: 100%; border-collapse: collapse; }
+        thead th {
+            text-align: left;
+            padding: 11px 16px;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            color: var(--grey-400);
+            background: var(--grey-50);
+            border-bottom: 1px solid var(--grey-200);
+        }
+
+        tbody td {
+            padding: 13px 16px;
+            border-bottom: 1px solid var(--grey-100);
+            color: var(--grey-800);
+            font-size: 13.5px;
+        }
+
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover td { background: var(--grey-50); }
+
+        /* BADGES */
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 9px;
+            border-radius: 20px;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+
+        .badge-green { background: #d1fae5; color: #065f46; }
+        .badge-red { background: #fee2e2; color: #991b1b; }
+        .badge-amber { background: #fef3c7; color: #92400e; }
+        .badge-blue { background: #dbeafe; color: #1e40af; }
+        .badge-grey { background: var(--grey-100); color: var(--grey-600); }
+
+        /* BUILDING CARDS GRID */
+        .buildings-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 16px;
+        }
+
+        .building-card {
+            background: var(--white);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            overflow: hidden;
+            transition: box-shadow 0.15s, transform 0.15s;
+            cursor: pointer;
+        }
+
+        .building-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
+
+        .building-card-header {
+            background: linear-gradient(135deg, var(--navy) 0%, var(--navy-light) 100%);
+            padding: 20px;
+            position: relative;
+        }
+
+        .building-card-icon {
+            width: 44px; height: 44px;
+            background: rgba(245,158,11,0.2);
+            border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+            margin-bottom: 10px;
+            color: var(--amber);
+        }
+
+        .building-card-header h3 { color: white; font-size: 15px; font-weight: 600; }
+        .building-card-header p { color: rgba(255,255,255,0.5); font-size: 12px; margin-top: 2px; }
+
+        .building-card-body { padding: 16px 20px; }
+
+        .building-meta {
+            display: flex;
+            gap: 16px;
+        }
+
+        .building-meta-item { text-align: center; }
+        .building-meta-item .meta-value { font-size: 18px; font-weight: 700; color: var(--grey-800); }
+        .building-meta-item .meta-label { font-size: 11px; color: var(--grey-400); }
+
+        .building-card-footer {
+            padding: 12px 20px;
+            background: var(--grey-50);
+            border-top: 1px solid var(--grey-100);
+            display: flex;
+            gap: 8px;
+        }
+
+        /* MODAL */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s;
+        }
+
+        .modal-overlay.open { opacity: 1; pointer-events: all; }
+
+        .modal {
+            background: var(--white);
+            border-radius: 12px;
+            width: 100%;
+            max-width: 460px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.25);
+            transform: translateY(12px);
+            transition: transform 0.2s;
+        }
+
+        .modal-overlay.open .modal { transform: translateY(0); }
+
+        .modal-header {
+            padding: 20px 24px 16px;
+            border-bottom: 1px solid var(--grey-100);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .modal-header h3 { font-size: 15px; font-weight: 600; }
+
+        .modal-close {
+            background: none;
+            border: none;
+            font-size: 20px;
+            color: var(--grey-400);
+            cursor: pointer;
+            line-height: 1;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+        .modal-close:hover { background: var(--grey-100); color: var(--grey-800); }
+
+        .modal-body { padding: 20px 24px; }
+        .modal-footer { padding: 16px 24px; border-top: 1px solid var(--grey-100); display: flex; gap: 8px; justify-content: flex-end; }
+
+        /* EMPTY STATE */
+        .empty-state {
+            text-align: center;
+            padding: 48px 24px;
+            color: var(--grey-400);
+        }
+
+        .empty-state svg { width: 48px; height: 48px; margin-bottom: 12px; color: var(--grey-200); }
+        .empty-state h3 { font-size: 15px; font-weight: 600; color: var(--grey-600); margin-bottom: 6px; }
+        .empty-state p { font-size: 13px; }
+
+        /* BREADCRUMB */
+        .breadcrumb {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+            color: var(--grey-400);
+            margin-bottom: 20px;
+        }
+
+        .breadcrumb span { cursor: pointer; }
+        .breadcrumb span:hover { color: var(--amber); }
+        .breadcrumb .sep { color: var(--grey-200); }
+        .breadcrumb .current { color: var(--grey-800); font-weight: 500; }
+
+        /* LOADING */
+        .loading {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 40px;
+            color: var(--grey-400);
+            gap: 10px;
+        }
+
+        .spinner {
+            width: 20px; height: 20px;
+            border: 2px solid var(--grey-200);
+            border-top-color: var(--amber);
+            border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ACTION CELL */
+        .action-cell { display: flex; gap: 6px; align-items: center; }
+    </style>
+</head>
+<body>
+
+<!-- ===================== AUTH SCREEN ===================== -->
+<div id="auth-screen">
+    <div class="auth-card">
+        <div class="auth-logo">
+            <div class="logo-icon">
+                <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
+                    <polyline points="9 22 9 12 15 12 15 22"/>
+                </svg>
+            </div>
+            <h1>BuildingHub</h1>
+            <p>Property Management Portal</p>
+        </div>
+        <h2 id="form-title">Sign In</h2>
+        <form id="auth-form">
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" required placeholder="Enter your username">
+            </div>
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="password" id="password" required placeholder="Enter your password">
+            </div>
+            <button type="submit" id="submit-btn" class="btn btn-primary btn-full">Sign In</button>
+        </form>
+        <div class="toggle-text">
+            <p id="toggle-message">Don't have an account? <span id="toggle-link">Register here</span></p>
+        </div>
+        <div id="auth-message"></div>
+    </div>
+</div>
+
+<!-- ===================== DASHBOARD SCREEN ===================== -->
+<div id="dashboard-screen">
+    <div class="layout">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+            <div class="sidebar-logo">
+                <div class="logo-row">
+                    <div class="logo-box">
+                        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                            <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="logo-name">BuildingHub</div>
+                        <div class="logo-sub">Property Management</div>
+                    </div>
+                </div>
+            </div>
+
+            <nav id="sidebar-nav"></nav>
+
+            <div class="sidebar-footer">
+                <div class="user-pill">
+                    <div class="user-avatar" id="user-avatar">U</div>
+                    <div class="user-info">
+                        <div class="user-name" id="user-name-display">—</div>
+                        <div class="user-role" id="user-role-display">—</div>
+                    </div>
+                    <button class="logout-btn" id="logout-btn" title="Log out">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN CONTENT -->
+        <div class="main-wrap">
+            <header class="topbar">
+                <h2 id="page-title">Dashboard</h2>
+                <div class="topbar-actions" id="topbar-actions"></div>
+            </header>
+            <main class="page-content" id="page-content">
+                <div class="loading"><div class="spinner"></div> Loading...</div>
+            </main>
+        </div>
+
+    </div>
+</div>
+
+<!-- ===================== MODALS ===================== -->
+
+<!-- Create Building Modal -->
+<div class="modal-overlay" id="modal-create-building">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Add New Building</h3>
+            <button class="modal-close" data-close="modal-create-building">×</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group">
+                <label>Building Name *</label>
+                <input type="text" id="input-building-name" placeholder="e.g. Sunset Residences">
+            </div>
+            <div class="form-group">
+                <label>Address</label>
+                <input type="text" id="input-building-address" placeholder="e.g. 12 Makarios Ave, Nicosia">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-create-building">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-building">Create Building</button>
+        </div>
+    </div>
+</div>
+
+<!-- Add Apartment Modal -->
+<div class="modal-overlay" id="modal-add-apartment">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Add Apartment</h3>
+            <button class="modal-close" data-close="modal-add-apartment">×</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group">
+                <label>Unit Label *</label>
+                <input type="text" id="input-apt-label" placeholder="e.g. A1, Ground Floor Left, 3B">
+            </div>
+            <div class="form-group">
+                <label>Size (m²) *</label>
+                <input type="number" id="input-apt-size" placeholder="e.g. 85" min="1" step="0.01">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-add-apartment">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-apartment">Add Apartment</button>
+        </div>
+    </div>
+</div>
+
+<!-- Assign Owner Modal -->
+<div class="modal-overlay" id="modal-assign-owner">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Assign Owner</h3>
+            <button class="modal-close" data-close="modal-assign-owner">×</button>
+        </div>
+        <div class="modal-body">
+            <p style="font-size:13px; color:var(--grey-600); margin-bottom:14px;">
+                Apartment: <strong id="assign-apt-label">—</strong>
+            </p>
+            <div class="form-group">
+                <label>Registered Username *</label>
+                <input type="text" id="input-owner-username" placeholder="Enter the user's username">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-assign-owner">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-owner">Assign Owner</button>
+        </div>
+    </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
