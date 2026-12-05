@@ -2,12 +2,18 @@
  * Lightweight email helper.
  * Configure SMTP_* env vars to send real mail. Without them, links are logged only.
  */
+function env(key) {
+    const value = process.env[key];
+    if (!value) return value;
+    return value.replace(/^["']|["']$/g, '');
+}
+
 async function sendMail({ to, subject, text, html }) {
-    const host = process.env.SMTP_HOST;
-    const port = Number(process.env.SMTP_PORT || 587);
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
-    const from = process.env.SMTP_FROM || user || 'noreply@buildinghub.local';
+    const host = env('SMTP_HOST');
+    const port = Number(env('SMTP_PORT') || 587);
+    const user = env('SMTP_USER');
+    const pass = env('SMTP_PASS');
+    const from = env('SMTP_FROM') || user || 'noreply@buildinghub.local';
 
     if (!host || !user || !pass) {
         console.log('[mail] SMTP not configured. Email was not sent.');

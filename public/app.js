@@ -271,6 +271,18 @@ authForm.addEventListener('submit', async (e) => {
     }
 })();
 
+document.querySelectorAll('[data-toggle-password]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const input = document.getElementById(btn.dataset.togglePassword);
+        if (!input) return;
+        const showing = input.type === 'text';
+        input.type = showing ? 'password' : 'text';
+        btn.classList.toggle('is-visible', !showing);
+        btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+        btn.title = showing ? 'Show password' : 'Hide password';
+    });
+});
+
 // --- Sidebar ---
 function renderSidebarToolbar(userRole) {
     if (!sidebarNav) return;
