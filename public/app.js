@@ -6,6 +6,7 @@ let selectedBuildingId = null;
 let selectedBuildingName = null;
 let assignApartmentId = null;
 let assignApartmentLabel = null;
+let editingApartmentId = null;
 let resetUserId = null;
 let emailUserId = null;
 let pendingResetToken = null;
@@ -785,6 +786,7 @@ async function renderBuildingDetail(buildingId) {
             <td>${a.size_sqm} m²</td>
             <td>${a.owner_username || '<span class="badge badge-amber">Unassigned</span>'}</td>
             <td class="action-cell">
+                <button class="btn btn-ghost btn-sm btn-edit-apt" data-id="${a.id}">Edit</button>
                 <button class="btn btn-ghost btn-sm btn-assign" data-id="${a.id}" data-label="${escapeHtml(a.unit_label)}">Assign</button>
                 <button class="btn btn-danger btn-sm btn-delete-apt" data-id="${a.id}">Delete</button>
             </td>
@@ -871,7 +873,25 @@ async function renderBuildingDetail(buildingId) {
         renderAdminBuildings();
     });
 
-    document.getElementById('btn-add-apartment')?.addEventListener('click', () => openModal('modal-add-apartment'));
+    document.getElementById('btn-add-apartment')?.addEventListener('click', () => {
+        editingApartmentId = null;
+        clearApartmentForm();
+        document.querySelector('#modal-add-apartment .modal-header h3').innerText = 'Add Apartment';
+        document.getElementById('btn-save-apartment').innerText = 'Add Apartment';
+        openModal('modal-add-apartment');
+    });
+
+    document.querySelectorAll('.btn-edit-apt').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const apartment = apartments.find((a) => String(a.id) === String(btn.dataset.id));
+            if (!apartment) return;
+            fillApartmentForm(apartment);
+            editingApartmentId = apartment.id;
+            document.querySelector('#modal-add-apartment .modal-header h3').innerText = 'Edit Apartment';
+            document.getElementById('btn-save-apartment').innerText = 'Save Changes';
+            openModal('modal-add-apartment');
+        });
+    });
 
     document.getElementById('btn-add-expense')?.addEventListener('click', async () => {
         const category_id = document.getElementById('expense-category').value;
@@ -999,7 +1019,15 @@ async function loadDashboard() {
 
 // --- Modal Handlers ---
 document.querySelectorAll('[data-close]').forEach(btn => {
-    btn.addEventListener('click', () => closeModal(btn.dataset.close));
+    btn.addEventListener('click', () => {
+        closeModal(btn.dataset.close);
+        if (btn.dataset.close === 'modal-add-apartment') {
+            editingApartmentId = null;
+            clearApartmentForm();
+            document.querySelector('#modal-add-apartment .modal-header h3').innerText = 'Add Apartment';
+            document.getElementById('btn-save-apartment').innerText = 'Add Apartment';
+        }
+    });
 });
 
 document.getElementById('btn-save-building')?.addEventListener('click', async () => {
@@ -1031,28 +1059,54 @@ function clearApartmentForm() {
     document.getElementById('input-apt-notes').value = '';
 }
 
+function fillApartmentForm(apartment) {
+    document.getElementById('input-apt-label').value = apartment.unit_label || '';
+    document.getElementById('input-apt-size').value = apartment.size_sqm ?? '';
+    document.getElementById('input-apt-floor').value = apartment.floor || '';
+    document.getElementById('input-apt-bedrooms').value = apartment.bedrooms ?? '';
+    document.getElementById('input-apt-bathrooms').value = apartment.bathrooms ?? '';
+    document.getElementById('input-apt-outdoor').value = apartment.outdoor_space || 'none';
+    document.getElementById('input-apt-roof').value = apartment.roof_access || 'none';
+    document.getElementById('input-apt-parking').value = apartment.parking_space || '';
+    document.getElementById('input-apt-storage').value = apartment.storage_unit || '';
+    document.getElementById('input-apt-notes').value = apartment.notes || '';
+}
+
+function readApartmentForm() {
+    return {
+        unit_label: document.getElementById('input-apt-label').value.trim(),
+        size_sqm: document.getElementById('input-apt-size').value,
+        floor: document.getElementById('input-apt-floor').value.trim() || null,
+        bedrooms: document.getElementById('input-apt-bedrooms').value || null,
+        bathrooms: document.getElementById('input-apt-bathrooms').value || null,
+        outdoor_space: document.getElementById('input-apt-outdoor').value,
+        roof_access: document.getElementById('input-apt-roof').value,
+        parking_space: document.getElementById('input-apt-parking').value.trim() || null,
+        storage_unit: document.getElementById('input-apt-storage').value.trim() || null,
+        notes: document.getElementById('input-apt-notes').value.trim() || null
+    };
+}
+
 document.getElementById('btn-save-apartment')?.addEventListener('click', async () => {
-    const unit_label = document.getElementById('input-apt-label').value.trim();
-    const size_sqm = document.getElementById('input-apt-size').value;
-    if (!unit_label || !size_sqm) return alert('Unit label and size are required.');
+    const payload = readApartmentForm();
+    if (!payload.unit_label || !payload.size_sqm) return alert('Unit label and size are required.');
     try {
-        await apiFetch(`/api/buildings/${selectedBuildingId}/apartments`, {
-            method: 'POST',
-            body: JSON.stringify({
-                unit_label,
-                size_sqm,
-                floor: document.getElementById('input-apt-floor').value.trim() || null,
-                bedrooms: document.getElementById('input-apt-bedrooms').value || null,
-                bathrooms: document.getElementById('input-apt-bathrooms').value || null,
-                outdoor_space: document.getElementById('input-apt-outdoor').value,
-                roof_access: document.getElementById('input-apt-roof').value,
-                parking_space: document.getElementById('input-apt-parking').value.trim() || null,
-                storage_unit: document.getElementById('input-apt-storage').value.trim() || null,
-                notes: document.getElementById('input-apt-notes').value.trim() || null
-            })
-        });
+        if (editingApartmentId) {
+            await apiFetch(`/api/apartments/${editingApartmentId}`, {
+                method: 'PUT',
+                body: JSON.stringify(payload)
+            });
+        } else {
+            await apiFetch(`/api/buildings/${selectedBuildingId}/apartments`, {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+        }
         closeModal('modal-add-apartment');
+        editingApartmentId = null;
         clearApartmentForm();
+        document.querySelector('#modal-add-apartment .modal-header h3').innerText = 'Add Apartment';
+        document.getElementById('btn-save-apartment').innerText = 'Add Apartment';
         renderBuildingDetail(selectedBuildingId);
     } catch (err) {
         alert(err.message);
