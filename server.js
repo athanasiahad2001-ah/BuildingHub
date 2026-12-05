@@ -394,6 +394,29 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
         const userId = req.user.userId;
         const currentPeriod = new Date().toISOString().slice(0, 7) + '-01'; // Generates '2026-07-01' for current month
 
+        // Admin dashboard summary
+        if (req.user.role === 'admin') {
+            const [buildings, apartments, residents, monthExpenses] = await Promise.all([
+                pool.query('SELECT COUNT(*)::int AS count FROM buildings'),
+                pool.query('SELECT COUNT(*)::int AS count FROM apartments'),
+                pool.query(`SELECT COUNT(*)::int AS count FROM users WHERE role = 'user'`),
+                pool.query(
+                    `SELECT COALESCE(SUM(amount), 0)::float AS total
+                     FROM expenses
+                     WHERE date_trunc('month', period) = date_trunc('month', CURRENT_DATE)`
+                )
+            ]);
+
+            return res.json({
+                stats: {
+                    buildings: buildings.rows[0].count,
+                    apartments: apartments.rows[0].count,
+                    residents: residents.rows[0].count,
+                    month_expenses: monthExpenses.rows[0].total || 0
+                }
+            });
+        }
+
         // 1. Get the resident's apartment and checking this month's payment status
         const paymentQuery = `
             SELECT p.amount_due, p.amount_paid, p.status 

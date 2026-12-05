@@ -642,14 +642,18 @@ async function renderAdminHome() {
     pageTitle.innerText = 'Admin Dashboard';
     topbarActions.innerHTML = '';
     const data = await apiFetch('/api/portal/home');
-    const s = data.stats;
+    const s = data.stats || {};
+    const buildings = s.buildings ?? 0;
+    const apartments = s.apartments ?? 0;
+    const residents = s.residents ?? 0;
+    const monthExpenses = Number(s.month_expenses ?? 0);
 
     pageContent.innerHTML = `
         <div class="stats-grid">
-            <div class="stat-card"><div class="stat-icon blue">🏢</div><div class="stat-info"><div class="stat-value">${s.buildings}</div><div class="stat-label">Buildings</div></div></div>
-            <div class="stat-card"><div class="stat-icon amber">🚪</div><div class="stat-info"><div class="stat-value">${s.apartments}</div><div class="stat-label">Apartments</div></div></div>
-            <div class="stat-card"><div class="stat-icon green">👥</div><div class="stat-info"><div class="stat-value">${s.residents}</div><div class="stat-label">Residents</div></div></div>
-            <div class="stat-card"><div class="stat-icon red">💰</div><div class="stat-info"><div class="stat-value">€${parseFloat(s.month_expenses).toFixed(2)}</div><div class="stat-label">This Month</div></div></div>
+            <div class="stat-card"><div class="stat-icon blue">🏢</div><div class="stat-info"><div class="stat-value">${buildings}</div><div class="stat-label">Buildings</div></div></div>
+            <div class="stat-card"><div class="stat-icon amber">🚪</div><div class="stat-info"><div class="stat-value">${apartments}</div><div class="stat-label">Apartments</div></div></div>
+            <div class="stat-card"><div class="stat-icon green">👥</div><div class="stat-info"><div class="stat-value">${residents}</div><div class="stat-label">Residents</div></div></div>
+            <div class="stat-card"><div class="stat-icon red">💰</div><div class="stat-info"><div class="stat-value">€${monthExpenses.toFixed(2)}</div><div class="stat-label">This Month</div></div></div>
         </div>
         <div class="card">
             <div class="card-header"><span class="card-title">Quick Start</span></div>
