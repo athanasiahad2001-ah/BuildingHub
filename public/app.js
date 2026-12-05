@@ -392,6 +392,13 @@ async function renderOwnerPersonal() {
                 <p><strong>Building:</strong> ${escapeHtml(d.building)}</p>
                 <p><strong>Unit:</strong> ${escapeHtml(d.unit)}</p>
                 <p><strong>Size:</strong> ${escapeHtml(d.size)}</p>
+                <p><strong>Floor:</strong> ${escapeHtml(d.floor || '—')}</p>
+                <p><strong>Bedrooms / Bathrooms:</strong> ${d.bedrooms ?? '—'} / ${d.bathrooms ?? '—'}</p>
+                <p><strong>Balcony / Terrace:</strong> ${escapeHtml(({ none: 'None', balcony: 'Balcony', terrace: 'Terrace' }[d.outdoor_space] || '—'))}</p>
+                <p><strong>Parking:</strong> ${escapeHtml(d.parking_space || '—')}</p>
+                <p><strong>Storage:</strong> ${escapeHtml(d.storage_unit || '—')}</p>
+                <p><strong>Roof access:</strong> ${escapeHtml(({ none: 'None', shared: 'Shared', private: 'Private' }[d.roof_access] || '—'))}</p>
+                <p><strong>Notes:</strong> ${escapeHtml(d.notes || '—')}</p>
                 <p><strong>Address:</strong> ${escapeHtml(d.address || 'N/A')}</p>
                 <p><strong>Role:</strong> <span class="badge badge-grey">${escapeHtml(d.role)}</span></p>
                 <div class="form-group" style="margin-top:8px;">
@@ -757,10 +764,24 @@ async function renderBuildingDetail(buildingId) {
     selectedBuildingName = building.name;
     pageTitle.innerText = building.name;
 
+    const outdoorLabel = (value) => ({ none: 'None', balcony: 'Balcony', terrace: 'Terrace' }[value] || '—');
+    const roofLabel = (value) => ({ none: 'None', shared: 'Shared', private: 'Private' }[value] || '—');
+
     let aptRows = '';
     apartments.forEach(a => {
         aptRows += `<tr>
-            <td>${escapeHtml(a.unit_label)}</td>
+            <td>
+                <strong>${escapeHtml(a.unit_label)}</strong>
+                <div style="font-size:11px;color:var(--grey-400);margin-top:2px;">
+                    Floor ${escapeHtml(a.floor || '—')} · ${a.bedrooms ?? '—'} bed · ${a.bathrooms ?? '—'} bath
+                </div>
+                <div style="font-size:11px;color:var(--grey-400);">
+                    ${outdoorLabel(a.outdoor_space)} · Roof ${roofLabel(a.roof_access)}
+                    ${a.parking_space ? ' · Park ' + escapeHtml(a.parking_space) : ''}
+                    ${a.storage_unit ? ' · Store ' + escapeHtml(a.storage_unit) : ''}
+                </div>
+                ${a.notes ? `<div style="font-size:11px;color:var(--grey-600);margin-top:2px;">${escapeHtml(a.notes)}</div>` : ''}
+            </td>
             <td>${a.size_sqm} m²</td>
             <td>${a.owner_username || '<span class="badge badge-amber">Unassigned</span>'}</td>
             <td class="action-cell">
@@ -811,7 +832,7 @@ async function renderBuildingDetail(buildingId) {
                     <button class="btn btn-primary btn-sm" id="btn-add-apartment">+ Add</button>
                 </div>
                 <div class="card-body table-wrap">
-                    <table><thead><tr><th>Unit</th><th>Size</th><th>Owner</th><th>Actions</th></tr></thead>
+                    <table><thead><tr><th>Unit details</th><th>Size</th><th>Owner</th><th>Actions</th></tr></thead>
                     <tbody>${aptRows || '<tr><td colspan="4" style="text-align:center;color:var(--grey-400);">No apartments yet</td></tr>'}</tbody></table>
                 </div>
             </div>
@@ -997,6 +1018,19 @@ document.getElementById('btn-save-building')?.addEventListener('click', async ()
     }
 });
 
+function clearApartmentForm() {
+    document.getElementById('input-apt-label').value = '';
+    document.getElementById('input-apt-size').value = '';
+    document.getElementById('input-apt-floor').value = '';
+    document.getElementById('input-apt-bedrooms').value = '';
+    document.getElementById('input-apt-bathrooms').value = '';
+    document.getElementById('input-apt-outdoor').value = 'none';
+    document.getElementById('input-apt-roof').value = 'none';
+    document.getElementById('input-apt-parking').value = '';
+    document.getElementById('input-apt-storage').value = '';
+    document.getElementById('input-apt-notes').value = '';
+}
+
 document.getElementById('btn-save-apartment')?.addEventListener('click', async () => {
     const unit_label = document.getElementById('input-apt-label').value.trim();
     const size_sqm = document.getElementById('input-apt-size').value;
@@ -1004,11 +1038,21 @@ document.getElementById('btn-save-apartment')?.addEventListener('click', async (
     try {
         await apiFetch(`/api/buildings/${selectedBuildingId}/apartments`, {
             method: 'POST',
-            body: JSON.stringify({ unit_label, size_sqm })
+            body: JSON.stringify({
+                unit_label,
+                size_sqm,
+                floor: document.getElementById('input-apt-floor').value.trim() || null,
+                bedrooms: document.getElementById('input-apt-bedrooms').value || null,
+                bathrooms: document.getElementById('input-apt-bathrooms').value || null,
+                outdoor_space: document.getElementById('input-apt-outdoor').value,
+                roof_access: document.getElementById('input-apt-roof').value,
+                parking_space: document.getElementById('input-apt-parking').value.trim() || null,
+                storage_unit: document.getElementById('input-apt-storage').value.trim() || null,
+                notes: document.getElementById('input-apt-notes').value.trim() || null
+            })
         });
         closeModal('modal-add-apartment');
-        document.getElementById('input-apt-label').value = '';
-        document.getElementById('input-apt-size').value = '';
+        clearApartmentForm();
         renderBuildingDetail(selectedBuildingId);
     } catch (err) {
         alert(err.message);

@@ -474,7 +474,8 @@ app.get('/api/portal/:category', verifyToken, async (req, res) => {
         if (category === 'personal') {
             const profileQuery = `
                 SELECT u.username, u.email, u.role, a.unit_label, b.name as building_name,
-                       b.address, a.size_sqm
+                       b.address, a.size_sqm, a.floor, a.bedrooms, a.bathrooms,
+                       a.outdoor_space, a.parking_space, a.storage_unit, a.roof_access, a.notes
                 FROM users u
                 LEFT JOIN apartments a ON a.owner_user_id = u.id
                 LEFT JOIN buildings b ON a.building_id = b.id
@@ -493,7 +494,15 @@ app.get('/api/portal/:category', verifyToken, async (req, res) => {
                     unit: prof.unit_label || "No Unit Assigned",
                     building: prof.building_name || "N/A",
                     address: prof.address || "N/A",
-                    size: prof.size_sqm ? `${prof.size_sqm} m²` : "N/A"
+                    size: prof.size_sqm ? `${prof.size_sqm} m²` : "N/A",
+                    floor: prof.floor || '',
+                    bedrooms: prof.bedrooms,
+                    bathrooms: prof.bathrooms,
+                    outdoor_space: prof.outdoor_space || 'none',
+                    parking_space: prof.parking_space || '',
+                    storage_unit: prof.storage_unit || '',
+                    roof_access: prof.roof_access || 'none',
+                    notes: prof.notes || ''
                 }
             });
         }
@@ -617,22 +626,95 @@ app.delete('/api/buildings/:id', verifyToken, authorizeRoles('admin'), async (re
 
 // Add an apartment to a building (admin only)
 
+function normalizeOutdoorSpace(value) {
+    const allowed = ['none', 'balcony', 'terrace'];
+    if (value == null || value === '') return 'none';
+    const normalized = String(value).trim().toLowerCase();
+    return allowed.includes(normalized) ? normalized : null;
+}
+
+function normalizeRoofAccess(value) {
+    const allowed = ['none', 'shared', 'private'];
+    if (value == null || value === '') return 'none';
+    const normalized = String(value).trim().toLowerCase();
+    return allowed.includes(normalized) ? normalized : null;
+}
+
+function parseOptionalInteger(value, fieldName) {
+    if (value === undefined || value === null || value === '') return null;
+    const num = Number(value);
+    if (!Number.isInteger(num) || num < 0) {
+        throw new Error(`${fieldName} must be a whole number 0 or greater.`);
+    }
+    return num;
+}
+
+function parseOptionalNumber(value, fieldName) {
+    if (value === undefined || value === null || value === '') return null;
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) {
+        throw new Error(`${fieldName} must be a number 0 or greater.`);
+    }
+    return num;
+}
+
+function readApartmentDetails(body) {
+    const outdoor_space = normalizeOutdoorSpace(body.outdoor_space);
+    const roof_access = normalizeRoofAccess(body.roof_access);
+    if (!outdoor_space) throw new Error('outdoor_space must be none, balcony, or terrace.');
+    if (!roof_access) throw new Error('roof_access must be none, shared, or private.');
+
+    return {
+        floor: body.floor ? String(body.floor).trim() : null,
+        bedrooms: parseOptionalInteger(body.bedrooms, 'bedrooms'),
+        bathrooms: parseOptionalNumber(body.bathrooms, 'bathrooms'),
+        outdoor_space,
+        parking_space: body.parking_space ? String(body.parking_space).trim() : null,
+        storage_unit: body.storage_unit ? String(body.storage_unit).trim() : null,
+        roof_access,
+        notes: body.notes ? String(body.notes).trim() : null
+    };
+}
+
 app.post('/api/buildings/:buildingId/apartments', verifyToken, authorizeRoles('admin'), async (req, res) => {
     const { buildingId } = req.params;
     const { unit_label, size_sqm } = req.body;
- 
+
     if (!unit_label || !size_sqm) {
         return res.status(400).json({ error: "unit_label and size_sqm are required." });
     }
- 
+
     if (isNaN(size_sqm) || size_sqm <= 0) {
         return res.status(400).json({ error: "size_sqm must be a positive number." });
     }
- 
+
+    let details;
+    try {
+        details = readApartmentDetails(req.body);
+    } catch (err) {
+        return res.status(400).json({ error: err.message });
+    }
+
     try {
         const result = await pool.query(
-            'INSERT INTO apartments (building_id, unit_label, size_sqm) VALUES ($1, $2, $3) RETURNING *',
-            [buildingId, unit_label, size_sqm]
+            `INSERT INTO apartments (
+                building_id, unit_label, size_sqm, floor, bedrooms, bathrooms,
+                outdoor_space, parking_space, storage_unit, roof_access, notes
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             RETURNING *`,
+            [
+                buildingId,
+                unit_label,
+                size_sqm,
+                details.floor,
+                details.bedrooms,
+                details.bathrooms,
+                details.outdoor_space,
+                details.parking_space,
+                details.storage_unit,
+                details.roof_access,
+                details.notes
+            ]
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
@@ -691,15 +773,49 @@ app.get('/api/apartments/:id', verifyToken, authorizeRoles('admin'), async (req,
 app.put('/api/apartments/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
     const { id } = req.params;
     const { unit_label, size_sqm } = req.body;
- 
+
     if (!unit_label || !size_sqm) {
         return res.status(400).json({ error: "unit_label and size_sqm are required." });
     }
- 
+    if (isNaN(size_sqm) || size_sqm <= 0) {
+        return res.status(400).json({ error: "size_sqm must be a positive number." });
+    }
+
+    let details;
+    try {
+        details = readApartmentDetails(req.body);
+    } catch (err) {
+        return res.status(400).json({ error: err.message });
+    }
+
     try {
         const result = await pool.query(
-            'UPDATE apartments SET unit_label = $1, size_sqm = $2 WHERE id = $3 RETURNING *',
-            [unit_label, size_sqm, id]
+            `UPDATE apartments SET
+                unit_label = $1,
+                size_sqm = $2,
+                floor = $3,
+                bedrooms = $4,
+                bathrooms = $5,
+                outdoor_space = $6,
+                parking_space = $7,
+                storage_unit = $8,
+                roof_access = $9,
+                notes = $10
+             WHERE id = $11
+             RETURNING *`,
+            [
+                unit_label,
+                size_sqm,
+                details.floor,
+                details.bedrooms,
+                details.bathrooms,
+                details.outdoor_space,
+                details.parking_space,
+                details.storage_unit,
+                details.roof_access,
+                details.notes,
+                id
+            ]
         );
         if (result.rows.length === 0) {
             return res.status(404).json({ error: "Apartment not found." });

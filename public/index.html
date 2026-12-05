@@ -689,19 +689,61 @@
 
 <!-- Add Apartment Modal -->
 <div class="modal-overlay" id="modal-add-apartment">
-    <div class="modal">
+    <div class="modal" style="max-width:560px;">
         <div class="modal-header">
             <h3>Add Apartment</h3>
             <button class="modal-close" data-close="modal-add-apartment">×</button>
         </div>
-        <div class="modal-body">
+        <div class="modal-body" style="max-height:70vh; overflow-y:auto;">
             <div class="form-group">
                 <label>Unit Label *</label>
                 <input type="text" id="input-apt-label" placeholder="e.g. A1, Ground Floor Left, 3B">
             </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label>Size (m²) *</label>
+                    <input type="number" id="input-apt-size" placeholder="e.g. 85" min="1" step="0.01">
+                </div>
+                <div class="form-group">
+                    <label>Floor</label>
+                    <input type="text" id="input-apt-floor" placeholder="e.g. 2, Ground, Basement">
+                </div>
+                <div class="form-group">
+                    <label>Bedrooms</label>
+                    <input type="number" id="input-apt-bedrooms" placeholder="e.g. 2" min="0" step="1">
+                </div>
+                <div class="form-group">
+                    <label>Bathrooms</label>
+                    <input type="number" id="input-apt-bathrooms" placeholder="e.g. 1 or 1.5" min="0" step="0.5">
+                </div>
+                <div class="form-group">
+                    <label>Balcony / Terrace</label>
+                    <select id="input-apt-outdoor">
+                        <option value="none">None</option>
+                        <option value="balcony">Balcony</option>
+                        <option value="terrace">Terrace</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Roof Access</label>
+                    <select id="input-apt-roof">
+                        <option value="none">None</option>
+                        <option value="shared">Shared</option>
+                        <option value="private">Private</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Parking Space Number</label>
+                    <input type="text" id="input-apt-parking" placeholder="e.g. P12">
+                </div>
+                <div class="form-group">
+                    <label>Storage Unit Number</label>
+                    <input type="text" id="input-apt-storage" placeholder="e.g. S3">
+                </div>
+            </div>
             <div class="form-group">
-                <label>Size (m²) *</label>
-                <input type="number" id="input-apt-size" placeholder="e.g. 85" min="1" step="0.01">
+                <label>Notes</label>
+                <textarea id="input-apt-notes" rows="3" placeholder="e.g. shared roof access for maintenance only"></textarea>
             </div>
         </div>
         <div class="modal-footer">

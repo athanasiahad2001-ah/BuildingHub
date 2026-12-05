@@ -38,9 +38,29 @@ CREATE TABLE IF NOT EXISTS apartments (
     unit_label VARCHAR(20) NOT NULL,
     owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     size_sqm NUMERIC(8,2) NOT NULL,
+    floor VARCHAR(50),
+    bedrooms INTEGER,
+    bathrooms NUMERIC(3,1),
+    outdoor_space VARCHAR(20) CHECK (outdoor_space IS NULL OR outdoor_space IN ('none', 'balcony', 'terrace')),
+    parking_space VARCHAR(50),
+    storage_unit VARCHAR(50),
+    roof_access VARCHAR(20) NOT NULL DEFAULT 'none' CHECK (roof_access IN ('none', 'shared', 'private')),
+    notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (building_id, unit_label)
 );
+
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS floor VARCHAR(50);
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS bedrooms INTEGER;
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS bathrooms NUMERIC(3,1);
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS outdoor_space VARCHAR(20);
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS parking_space VARCHAR(50);
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS storage_unit VARCHAR(50);
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS roof_access VARCHAR(20);
+ALTER TABLE apartments ADD COLUMN IF NOT EXISTS notes TEXT;
+
+UPDATE apartments SET roof_access = 'none' WHERE roof_access IS NULL;
+UPDATE apartments SET outdoor_space = 'none' WHERE outdoor_space IS NULL;
 
 CREATE TABLE IF NOT EXISTS expense_categories (
     id SERIAL PRIMARY KEY,
