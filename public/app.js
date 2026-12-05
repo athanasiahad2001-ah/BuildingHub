@@ -819,10 +819,11 @@ async function renderBuildingDetail(buildingId) {
             <div class="card">
                 <div class="card-header"><span class="card-title">Add Expense</span></div>
                 <div class="card-body">
-                    <div class="form-group"><label>Category</label><select id="expense-category">${categoryOptions}</select></div>
+                    <div class="form-group"><label>Category</label><select id="expense-category">${categoryOptions || '<option value="">No categories</option>'}</select></div>
                     <div class="form-group"><label>Amount (€)</label><input type="number" id="expense-amount" min="0.01" step="0.01" placeholder="e.g. 500"></div>
-                    <div class="form-group"><label>Period (month)</label><input type="date" id="expense-period" value="${periodDefault}"></div>
+                    <div class="form-group"><label>Period (month)</label><input type="month" id="expense-period" value="${periodDefault.slice(0, 7)}"></div>
                     <div class="form-group"><label>Description</label><input type="text" id="expense-desc" placeholder="e.g. Elevator maintenance"></div>
+                    <p style="font-size:12px;color:var(--grey-400);margin:0 0 12px;">Splits the amount across apartments by size (m²).</p>
                     <button class="btn btn-primary btn-sm" id="btn-add-expense">Add Expense & Split to Units</button>
                 </div>
             </div>
@@ -856,12 +857,14 @@ async function renderBuildingDetail(buildingId) {
         const amount = document.getElementById('expense-amount').value;
         const period = document.getElementById('expense-period').value;
         const description = document.getElementById('expense-desc').value;
+        if (!category_id) return alert('Choose an expense category.');
         if (!amount || !period) return alert('Amount and period are required.');
         try {
-            await apiFetch(`/api/buildings/${buildingId}/expenses`, {
+            const result = await apiFetch(`/api/buildings/${buildingId}/expenses`, {
                 method: 'POST',
                 body: JSON.stringify({ category_id, amount, period, description })
             });
+            alert(result.message || 'Expense saved and split to units.');
             renderBuildingDetail(buildingId);
         } catch (err) {
             alert(err.message);

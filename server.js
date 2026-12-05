@@ -737,7 +737,10 @@ app.put('/api/apartments/:apartmentId/assign-owner', verifyToken, authorizeRoles
     }
  
     try {
-        const userResult = await pool.query('SELECT id FROM users WHERE username = $1', [username]);
+        const userResult = await pool.query(
+            'SELECT id FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM($1))',
+            [username]
+        );
         if (userResult.rows.length === 0) {
             return res.status(404).json({ error: "No registered user with that username." });
         }
@@ -759,6 +762,234 @@ app.put('/api/apartments/:apartmentId/assign-owner', verifyToken, authorizeRoles
     }
 });
 
+function normalizePeriod(period) {
+    if (!period) return null;
+    const value = String(period).trim();
+    if (/^\d{4}-\d{2}$/.test(value)) return `${value}-01`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value.slice(0, 7)}-01`;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    const year = date.getUTCFullYear();
+    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+    return `${year}-${month}-01`;
+}
+
+function paymentStatus(amountDue, amountPaid) {
+    const due = Number(amountDue);
+    const paid = Number(amountPaid);
+    if (paid <= 0) return 'unpaid';
+    if (paid + 0.001 >= due) return 'paid';
+    return 'partial';
+}
+
+function splitAmountBySize(totalAmount, apartments) {
+    const total = Number(totalAmount);
+    const sizes = apartments.map((a) => Number(a.size_sqm) || 0);
+    const sizeSum = sizes.reduce((sum, size) => sum + size, 0);
+    if (apartments.length === 0) return [];
+    if (sizeSum <= 0) {
+        const equal = Math.floor((total / apartments.length) * 100) / 100;
+        const shares = apartments.map(() => equal);
+        const allocated = equal * apartments.length;
+        shares[shares.length - 1] = Math.round((total - allocated + equal) * 100) / 100;
+        return shares;
+    }
+
+    const shares = sizes.map((size) => Math.floor((total * (size / sizeSum)) * 100) / 100);
+    const allocated = shares.reduce((sum, value) => sum + value, 0);
+    shares[shares.length - 1] = Math.round((total - allocated + shares[shares.length - 1]) * 100) / 100;
+    return shares;
+}
+
+// =====================
+// EXPENSES & PAYMENTS (admin)
+// =====================
+
+app.get('/api/expense-categories', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    try {
+        const result = await pool.query('SELECT id, name FROM expense_categories ORDER BY name');
+        res.json(result.rows);
+    } catch (err) {
+        console.error('List expense categories error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.get('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const { buildingId } = req.params;
+    try {
+        const result = await pool.query(
+            `SELECT e.*, c.name AS category_name, u.username AS created_by_username
+             FROM expenses e
+             JOIN expense_categories c ON e.category_id = c.id
+             LEFT JOIN users u ON e.created_by = u.id
+             WHERE e.building_id = $1
+             ORDER BY e.period DESC, e.created_at DESC`,
+            [buildingId]
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('List expenses error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const { buildingId } = req.params;
+    const { category_id, amount, period, description } = req.body;
+    const normalizedPeriod = normalizePeriod(period);
+    const expenseAmount = Number(amount);
+
+    if (!category_id || !amount || !period) {
+        return res.status(400).json({ error: 'category_id, amount, and period are required.' });
+    }
+    if (!normalizedPeriod) {
+        return res.status(400).json({ error: 'Invalid period date.' });
+    }
+    if (!Number.isFinite(expenseAmount) || expenseAmount <= 0) {
+        return res.status(400).json({ error: 'Amount must be a positive number.' });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        const buildingCheck = await client.query('SELECT id FROM buildings WHERE id = $1', [buildingId]);
+        if (buildingCheck.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Building not found.' });
+        }
+
+        const apartmentsResult = await client.query(
+            'SELECT id, size_sqm FROM apartments WHERE building_id = $1 ORDER BY id',
+            [buildingId]
+        );
+        if (apartmentsResult.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'Add at least one apartment before recording an expense.' });
+        }
+
+        const expenseResult = await client.query(
+            `INSERT INTO expenses (building_id, category_id, amount, period, description, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING *`,
+            [
+                buildingId,
+                category_id,
+                expenseAmount,
+                normalizedPeriod,
+                description || null,
+                req.user.userId
+            ]
+        );
+
+        const shares = splitAmountBySize(expenseAmount, apartmentsResult.rows);
+        const paymentRows = [];
+
+        for (let i = 0; i < apartmentsResult.rows.length; i++) {
+            const apartment = apartmentsResult.rows[i];
+            const share = shares[i];
+            const existing = await client.query(
+                'SELECT id, amount_due, amount_paid FROM payments WHERE apartment_id = $1 AND period = $2',
+                [apartment.id, normalizedPeriod]
+            );
+
+            if (existing.rows.length > 0) {
+                const current = existing.rows[0];
+                const newDue = Number(current.amount_due) + share;
+                const status = paymentStatus(newDue, current.amount_paid);
+                const updated = await client.query(
+                    `UPDATE payments
+                     SET amount_due = $1,
+                         status = $2,
+                         paid_at = CASE WHEN $5 THEN COALESCE(paid_at, NOW()) ELSE NULL END,
+                         recorded_by = $3
+                     WHERE id = $4
+                     RETURNING *`,
+                    [newDue, status, req.user.userId, current.id, status === 'paid']
+                );
+                paymentRows.push(updated.rows[0]);
+            } else {
+                const status = paymentStatus(share, 0);
+                const inserted = await client.query(
+                    `INSERT INTO payments (apartment_id, period, amount_due, amount_paid, status, recorded_by)
+                     VALUES ($1, $2, $3, 0, $4, $5)
+                     RETURNING *`,
+                    [apartment.id, normalizedPeriod, share, status, req.user.userId]
+                );
+                paymentRows.push(inserted.rows[0]);
+            }
+        }
+
+        await client.query('COMMIT');
+        res.status(201).json({
+            expense: expenseResult.rows[0],
+            payments_created_or_updated: paymentRows.length,
+            message: 'Expense saved and split across apartments by size.'
+        });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        if (err.code === '23503') {
+            return res.status(400).json({ error: 'Invalid building or category.' });
+        }
+        console.error('Create expense error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.get('/api/buildings/:buildingId/payments', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const { buildingId } = req.params;
+    try {
+        const result = await pool.query(
+            `SELECT p.*, a.unit_label, u.username AS owner_username
+             FROM payments p
+             JOIN apartments a ON p.apartment_id = a.id
+             LEFT JOIN users u ON a.owner_user_id = u.id
+             WHERE a.building_id = $1
+             ORDER BY p.period DESC, a.unit_label`,
+            [buildingId]
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('List payments error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/payments/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const { id } = req.params;
+    const amountPaid = Number(req.body.amount_paid);
+
+    if (!Number.isFinite(amountPaid) || amountPaid < 0) {
+        return res.status(400).json({ error: 'amount_paid must be a number 0 or greater.' });
+    }
+
+    try {
+        const existing = await pool.query('SELECT * FROM payments WHERE id = $1', [id]);
+        if (existing.rows.length === 0) {
+            return res.status(404).json({ error: 'Payment not found.' });
+        }
+
+        const payment = existing.rows[0];
+        const status = paymentStatus(payment.amount_due, amountPaid);
+        const result = await pool.query(
+            `UPDATE payments
+             SET amount_paid = $1,
+                 status = $2,
+                 paid_at = CASE WHEN $5 THEN NOW() ELSE NULL END,
+                 recorded_by = $3
+             WHERE id = $4
+             RETURNING *`,
+            [amountPaid, status, req.user.userId, id, status === 'paid']
+        );
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error('Update payment error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
 
 // Start the server and hold the port open
 const PORT = process.env.PORT || 3000;

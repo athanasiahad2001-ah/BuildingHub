@@ -546,6 +546,12 @@
 
         /* ACTION CELL */
         .action-cell { display: flex; gap: 6px; align-items: center; }
+
+        @media (max-width: 900px) {
+            .page-content > div[style*="grid-template-columns:1fr 1fr"] {
+                grid-template-columns: 1fr !important;
+            }
+        }
     </style>
 </head>
 <body>
