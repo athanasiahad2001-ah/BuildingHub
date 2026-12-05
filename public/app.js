@@ -1,10 +1,14 @@
 // Global State
-let isLoginMode = true;
+// authMode: login | register | forgot | reset
+let authMode = 'login';
 let currentView = 'home';
 let selectedBuildingId = null;
 let selectedBuildingName = null;
 let assignApartmentId = null;
 let assignApartmentLabel = null;
+let resetUserId = null;
+let emailUserId = null;
+let pendingResetToken = null;
 
 // UI Elements
 const formTitle = document.getElementById('form-title');
@@ -71,22 +75,17 @@ function closeModal(id) {
 }
 
 // --- Auth ---
-function handleToggleClick() {
-    isLoginMode = !isLoginMode;
-    clearMessages();
-    if (isLoginMode) {
-        formTitle.innerText = 'Sign In';
-        submitBtn.innerText = 'Sign In';
-        toggleMessage.innerHTML = `Don't have an account? <span id="toggle-link">Register here</span>`;
-    } else {
-        formTitle.innerText = 'Register';
-        submitBtn.innerText = 'Register';
-        toggleMessage.innerHTML = `Already have an account? <span id="toggle-link">Login here</span>`;
-    }
-    document.getElementById('toggle-link').addEventListener('click', handleToggleClick);
-}
-
-if (toggleLink) toggleLink.addEventListener('click', handleToggleClick);
+const usernameInput = document.getElementById('username');
+const passwordInput = document.getElementById('password');
+const emailInput = document.getElementById('email');
+const confirmPasswordInput = document.getElementById('confirm-password');
+const usernameGroup = document.getElementById('username-group');
+const emailGroup = document.getElementById('email-group');
+const passwordGroup = document.getElementById('password-group');
+const confirmPasswordGroup = document.getElementById('confirm-password-group');
+const usernameLabel = document.getElementById('username-label');
+const forgotRow = document.getElementById('forgot-row');
+const forgotLink = document.getElementById('forgot-link');
 
 function clearMessages() {
     if (authMessage) {
@@ -104,39 +103,173 @@ function showMessage(text, isSuccess) {
     }
 }
 
+function setAuthMode(mode) {
+    authMode = mode;
+    clearMessages();
+    if (authForm) authForm.reset();
+
+    const show = (el, on) => { if (el) el.style.display = on ? '' : 'none'; };
+
+    if (mode === 'login') {
+        formTitle.innerText = 'Sign In';
+        submitBtn.innerText = 'Sign In';
+        usernameLabel.innerText = 'Username';
+        usernameInput.placeholder = 'Enter your username';
+        usernameInput.required = true;
+        passwordInput.required = true;
+        show(usernameGroup, true);
+        show(emailGroup, false);
+        show(passwordGroup, true);
+        show(confirmPasswordGroup, false);
+        show(forgotRow, true);
+        toggleMessage.innerHTML = `Don't have an account? <span id="toggle-link">Register here</span>`;
+    } else if (mode === 'register') {
+        formTitle.innerText = 'Register';
+        submitBtn.innerText = 'Register';
+        usernameLabel.innerText = 'Username';
+        usernameInput.placeholder = 'Choose a username';
+        usernameInput.required = true;
+        passwordInput.required = true;
+        show(usernameGroup, true);
+        show(emailGroup, true);
+        show(passwordGroup, true);
+        show(confirmPasswordGroup, false);
+        show(forgotRow, false);
+        toggleMessage.innerHTML = `Already have an account? <span id="toggle-link">Login here</span>`;
+    } else if (mode === 'forgot') {
+        formTitle.innerText = 'Forgot Password';
+        submitBtn.innerText = 'Send Reset Link';
+        usernameLabel.innerText = 'Username or email';
+        usernameInput.placeholder = 'Enter username or email';
+        usernameInput.required = true;
+        passwordInput.required = false;
+        show(usernameGroup, true);
+        show(emailGroup, false);
+        show(passwordGroup, false);
+        show(confirmPasswordGroup, false);
+        show(forgotRow, false);
+        toggleMessage.innerHTML = `<span id="toggle-link">Back to Sign In</span>`;
+    } else if (mode === 'reset') {
+        formTitle.innerText = 'Set New Password';
+        submitBtn.innerText = 'Update Password';
+        usernameInput.required = false;
+        passwordInput.required = true;
+        confirmPasswordInput.required = true;
+        show(usernameGroup, false);
+        show(emailGroup, false);
+        show(passwordGroup, true);
+        show(confirmPasswordGroup, true);
+        show(forgotRow, false);
+        toggleMessage.innerHTML = `<span id="toggle-link">Back to Sign In</span>`;
+    }
+
+    document.getElementById('toggle-link')?.addEventListener('click', () => {
+        setAuthMode(mode === 'login' ? 'register' : 'login');
+    });
+}
+
+if (toggleLink) {
+    toggleLink.addEventListener('click', () => setAuthMode(authMode === 'login' ? 'register' : 'login'));
+}
+if (forgotLink) {
+    forgotLink.addEventListener('click', () => setAuthMode('forgot'));
+}
+
 authForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearMessages();
-    const username = document.getElementById('username').value;
-    const password = document.getElementById('password').value;
-    const endpoint = isLoginMode ? '/api/login' : '/api/register';
 
     try {
-        const response = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-        });
-        const contentType = response.headers.get('content-type');
-        if (!contentType || !contentType.includes('application/json')) {
-            throw new Error('Server error. Check backend logs.');
-        }
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Server processing error.');
+        if (authMode === 'login' || authMode === 'register') {
+            const username = usernameInput.value.trim();
+            const password = passwordInput.value;
+            const email = emailInput?.value.trim() || '';
+            const endpoint = authMode === 'login' ? '/api/login' : '/api/register';
+            const body = authMode === 'login'
+                ? { username, password }
+                : { username, password, email: email || undefined };
 
-        if (isLoginMode) {
-            showMessage('Login successful! Syncing session...', true);
-            localStorage.setItem('authToken', data.token);
-            setTimeout(() => window.location.reload(), 800);
-        } else {
-            showMessage('Registration successful!', true);
-            setTimeout(() => handleToggleClick(), 2000);
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Server processing error.');
+
+            if (authMode === 'login') {
+                showMessage('Login successful! Syncing session...', true);
+                localStorage.setItem('authToken', data.token);
+                setTimeout(() => window.location.reload(), 800);
+            } else {
+                showMessage('Registration successful! You can sign in now.', true);
+                setTimeout(() => setAuthMode('login'), 1500);
+            }
+            authForm.reset();
+            return;
         }
-        authForm.reset();
+
+        if (authMode === 'forgot') {
+            const usernameOrEmail = usernameInput.value.trim();
+            const response = await fetch('/api/forgot-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ usernameOrEmail })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Request failed.');
+
+            let msg = data.message || 'If an account matches, check your email.';
+            if (data.devResetLink) {
+                msg += ' (Dev link ready — open it to set a new password.)';
+                pendingResetToken = new URL(data.devResetLink, window.location.origin).searchParams.get('resetToken');
+                setTimeout(() => {
+                    if (pendingResetToken) {
+                        history.replaceState({}, '', `/?resetToken=${pendingResetToken}`);
+                        setAuthMode('reset');
+                        showMessage('Enter your new password below.', true);
+                    }
+                }, 900);
+            }
+            showMessage(msg, true);
+            return;
+        }
+
+        if (authMode === 'reset') {
+            const newPassword = passwordInput.value;
+            const confirmPassword = confirmPasswordInput.value;
+            if (newPassword !== confirmPassword) {
+                throw new Error('Passwords do not match.');
+            }
+            const token = pendingResetToken || new URLSearchParams(window.location.search).get('resetToken');
+            if (!token) throw new Error('Missing reset token. Request a new link.');
+
+            const response = await fetch('/api/reset-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token, newPassword })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Reset failed.');
+
+            pendingResetToken = null;
+            history.replaceState({}, '', '/');
+            showMessage(data.message || 'Password updated.', true);
+            setTimeout(() => setAuthMode('login'), 1200);
+        }
     } catch (err) {
         showMessage(err.message, false);
     }
 });
+
+// Open reset form if URL has ?resetToken=
+(function initResetFromUrl() {
+    const token = new URLSearchParams(window.location.search).get('resetToken');
+    if (token) {
+        pendingResetToken = token;
+        setAuthMode('reset');
+    }
+})();
 
 // --- Sidebar ---
 function renderSidebarToolbar(userRole) {
@@ -153,7 +286,8 @@ function renderSidebarToolbar(userRole) {
 
     const adminCategories = [
         { id: 'admin-home', label: 'Admin Dashboard', icon: '📊' },
-        { id: 'admin-buildings', label: 'Buildings', icon: '🏢' }
+        { id: 'admin-buildings', label: 'Buildings', icon: '🏢' },
+        { id: 'admin-users', label: 'Users', icon: '👥' }
     ];
 
     const categories = userRole === 'admin' ? adminCategories : ownerCategories;
@@ -242,14 +376,89 @@ async function renderOwnerPersonal() {
         <div class="card" style="max-width:600px;">
             <div class="card-header"><span class="card-title">Your Profile</span></div>
             <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
-                <p><strong>Username:</strong> ${d.username}</p>
-                <p><strong>Building:</strong> ${d.building}</p>
-                <p><strong>Unit:</strong> ${d.unit}</p>
-                <p><strong>Size:</strong> ${d.size}</p>
-                <p><strong>Address:</strong> ${d.address}</p>
-                <p><strong>Role:</strong> <span class="badge badge-grey">${d.role}</span></p>
+                <p><strong>Username:</strong> ${escapeHtml(d.username)}</p>
+                <p><strong>Building:</strong> ${escapeHtml(d.building)}</p>
+                <p><strong>Unit:</strong> ${escapeHtml(d.unit)}</p>
+                <p><strong>Size:</strong> ${escapeHtml(d.size)}</p>
+                <p><strong>Address:</strong> ${escapeHtml(d.address || 'N/A')}</p>
+                <p><strong>Role:</strong> <span class="badge badge-grey">${escapeHtml(d.role)}</span></p>
+                <div class="form-group" style="margin-top:8px;">
+                    <label for="profile-email">Email (for password resets)</label>
+                    <input type="email" id="profile-email" value="${escapeHtml(d.email || '')}" placeholder="you@example.com">
+                </div>
+                <button class="btn btn-primary btn-sm" id="btn-save-profile-email" style="align-self:flex-start;">Save Email</button>
             </div>
         </div>`;
+
+    document.getElementById('btn-save-profile-email')?.addEventListener('click', async () => {
+        const email = document.getElementById('profile-email').value.trim();
+        try {
+            await apiFetch('/api/portal/email', {
+                method: 'PUT',
+                body: JSON.stringify({ email: email || null })
+            });
+            alert('Email saved.');
+        } catch (err) {
+            alert(err.message);
+        }
+    });
+}
+
+async function renderAdminUsers() {
+    pageTitle.innerText = 'Users';
+    topbarActions.innerHTML = '';
+    showLoading();
+    const users = await apiFetch('/api/admin/users');
+    const rows = users.map((u) => `
+        <tr>
+            <td>${escapeHtml(u.username)}</td>
+            <td>${u.email ? escapeHtml(u.email) : '<span class="badge badge-amber">No email</span>'}</td>
+            <td><span class="badge badge-grey">${escapeHtml(u.role)}</span></td>
+            <td>${escapeHtml(u.building_name || '—')} ${u.unit_label ? '(' + escapeHtml(u.unit_label) + ')' : ''}</td>
+            <td class="action-cell">
+                <button class="btn btn-ghost btn-sm btn-set-email" data-id="${u.id}" data-username="${escapeHtml(u.username)}" data-email="${escapeHtml(u.email || '')}">Email</button>
+                <button class="btn btn-primary btn-sm btn-reset-pw" data-id="${u.id}" data-username="${escapeHtml(u.username)}">Reset Password</button>
+            </td>
+        </tr>`).join('');
+
+    pageContent.innerHTML = `
+        <div class="card">
+            <div class="card-header"><span class="card-title">Registered Users (${users.length})</span></div>
+            <div class="card-body" style="padding:0; overflow-x:auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Username</th>
+                            <th>Email</th>
+                            <th>Role</th>
+                            <th>Apartment</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows || '<tr><td colspan="5" style="text-align:center;color:var(--grey-400);">No users yet</td></tr>'}
+                    </tbody>
+                </table>
+            </div>
+        </div>`;
+
+    document.querySelectorAll('.btn-reset-pw').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            resetUserId = btn.dataset.id;
+            document.getElementById('reset-user-label').innerText = btn.dataset.username;
+            document.getElementById('input-admin-new-password').value = '';
+            openModal('modal-reset-user-password');
+        });
+    });
+
+    document.querySelectorAll('.btn-set-email').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            emailUserId = btn.dataset.id;
+            document.getElementById('email-user-label').innerText = btn.dataset.username;
+            document.getElementById('input-admin-user-email').value = btn.dataset.email || '';
+            openModal('modal-edit-user-email');
+        });
+    });
 }
 
 async function renderOwnerExpenses() {
@@ -687,6 +896,7 @@ async function switchDashboardView(userRole) {
         if (userRole === 'admin') {
             if (currentView === 'admin-home') await renderAdminHome();
             else if (currentView === 'admin-buildings') await renderAdminBuildings();
+            else if (currentView === 'admin-users') await renderAdminUsers();
             else await renderAdminHome();
         } else {
             switch (currentView) {
@@ -796,6 +1006,37 @@ document.getElementById('btn-save-owner')?.addEventListener('click', async () =>
         });
         closeModal('modal-assign-owner');
         renderBuildingDetail(selectedBuildingId);
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-save-user-password')?.addEventListener('click', async () => {
+    const newPassword = document.getElementById('input-admin-new-password').value;
+    if (!resetUserId) return;
+    if (!newPassword || newPassword.length < 8) return alert('Password must be at least 8 characters.');
+    try {
+        const result = await apiFetch(`/api/admin/users/${resetUserId}/password`, {
+            method: 'PUT',
+            body: JSON.stringify({ newPassword })
+        });
+        closeModal('modal-reset-user-password');
+        alert(result.message || 'Password updated.');
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-save-user-email')?.addEventListener('click', async () => {
+    const email = document.getElementById('input-admin-user-email').value.trim();
+    if (!emailUserId) return;
+    try {
+        await apiFetch(`/api/admin/users/${emailUserId}/email`, {
+            method: 'PUT',
+            body: JSON.stringify({ email: email || null })
+        });
+        closeModal('modal-edit-user-email');
+        renderAdminUsers();
     } catch (err) {
         alert(err.message);
     }

@@ -1,9 +1,31 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const pool = require('./db');
+const { sendMail } = require('./mail');
+const {
+    findUserByUsernameOrEmail,
+    updateUserPassword,
+    insertUser
+} = require('./auth-helpers');
 require('dotenv').config();
+
+function hashResetToken(token) {
+    return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function appBaseUrl(req) {
+    if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, '');
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+    const host = req.headers['x-forwarded-host'] || req.get('host');
+    return `${proto}://${host}`;
+}
+
+function isValidEmail(email) {
+    return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
 
 const app = express();
 
@@ -58,7 +80,7 @@ const authorizeRoles = (...allowedRoles) => {
 
 // --- 1. USER REGISTRATION ENDPOINT ---
 app.post('/api/register', async (req, res) => {
-    const { username, password } = req.body;
+    const { username, password, email } = req.body;
 
     if (!username || !password) {
         return res.status(400).json({ error: "Username and password are required." });
@@ -66,23 +88,29 @@ app.post('/api/register', async (req, res) => {
     if (password.length < 8) {
         return res.status(400).json({ error: "Password must be at least 8 characters." });
     }
+    if (email && !isValidEmail(email)) {
+        return res.status(400).json({ error: "Please enter a valid email address." });
+    }
     try {
-        // Check if the username already exists
-        const userCheck = await pool.query('SELECT * FROM users WHERE username = $1', [username]);
+        const userCheck = await pool.query(
+            'SELECT id FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM($1))',
+            [username]
+        );
         if (userCheck.rows.length > 0) {
             return res.status(400).json({ error: "Username is already taken." });
         }
 
-        // Salt and Hash the password using Bcrypt
-        const salt = await bcrypt.genSalt(10);
-        const hashed_password = await bcrypt.hash(password, salt);
+        if (email) {
+            const emailCheck = await pool.query(
+                'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(email) = LOWER($1)',
+                [email.trim()]
+            );
+            if (emailCheck.rows.length > 0) {
+                return res.status(400).json({ error: "Email is already registered." });
+            }
+        }
 
-        // Insert user into PostgreSQL
-        await pool.query(
-            'INSERT INTO users (username, password_hash) VALUES ($1, $2)',
-            [username, hashed_password]
-        );
-
+        await insertUser(username, password, email || null);
         res.status(201).json({ message: "User registered successfully!" });
     } catch (err) {
         console.error("Registration Error:", err.message);
@@ -100,38 +128,238 @@ app.post('/api/login', authLimiter, async (req, res) => {
     }
 
     try {
-        // Look up the user by username
-       const result = await pool.query('SELECT id, username, password_hash, role FROM users WHERE username = $1', [username]);
+        const user = await findUserByUsernameOrEmail(username);
 
-        if (result.rows.length === 0) {
+        if (!user) {
             return res.status(400).json({ error: "Invalid username or password" });
-}
-        const user = result.rows[0];
+        }
 
-        // 🔍 DIAGNOSTIC LOGS: Let's see what is actually inside these variables
-       // console.log("--- DIAGNOSTIC START ---");
-       // console.log("Plain-text password received:", password);
-      //  console.log("Full User object from DB:", user);
-       // console.log("Extracted password_hash property:", user ? user.password_hash : "No user object");
-       // console.log("--- DIAGNOSTIC END ---");
-
-        // Compare the submitted plain-text password against the database hash
-        const isMatch = await bcrypt.compare(password, user.password_hash);
+        const isMatch = await bcrypt.compare(password, user.stored_password);
         if (!isMatch) {
             return res.status(400).json({ error: "Invalid username or password." });
         }
 
-        // Issue a JSON Web Token (JWT) stateless session
         const token = jwt.sign(
-            { userId: user.id, username: user.username ,role: user.role},
+            { userId: user.id, username: user.username, role: user.role },
             process.env.JWT_SECRET,
             { expiresIn: '1h' }
         );
 
         res.json({ message: "Login successful!", token });
     } catch (err) {
-    console.error("DATABASE CRASH ERROR:", err.message);
+        console.error("DATABASE CRASH ERROR:", err.message);
         res.status(500).json({ error: "Database server error." });
+    }
+});
+
+// --- 2b. FORGOT / RESET PASSWORD ---
+app.post('/api/forgot-password', authLimiter, async (req, res) => {
+    const { usernameOrEmail } = req.body;
+    const genericMessage = 'If an account matches, a reset link was sent (or logged on the server if email is not configured yet).';
+
+    if (!usernameOrEmail || !String(usernameOrEmail).trim()) {
+        return res.status(400).json({ error: 'Username or email is required.' });
+    }
+
+    try {
+        const user = await findUserByUsernameOrEmail(usernameOrEmail);
+        if (!user) {
+            return res.json({ message: genericMessage });
+        }
+
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const tokenHash = hashResetToken(rawToken);
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+        await pool.query(
+            'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+            [user.id]
+        );
+        await pool.query(
+            'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)',
+            [user.id, tokenHash, expiresAt]
+        );
+
+        const resetLink = `${appBaseUrl(req)}/?resetToken=${rawToken}`;
+        let mailResult = { sent: false, reason: 'no_email_on_account' };
+
+        if (user.email) {
+            mailResult = await sendMail({
+                to: user.email,
+                subject: 'BuildingHub password reset',
+                text: `Reset your BuildingHub password using this link (valid 1 hour):\n\n${resetLink}\n\nIf you did not request this, you can ignore this email.`,
+                html: `<p>Reset your BuildingHub password using this link (valid 1 hour):</p><p><a href="${resetLink}">${resetLink}</a></p><p>If you did not request this, you can ignore this email.</p>`
+            });
+        } else {
+            console.log(`[forgot-password] User ${user.username} has no email. Reset link: ${resetLink}`);
+        }
+
+        const payload = { message: genericMessage };
+        // Local/UAT only: return the link so you can test without SMTP
+        if (process.env.NODE_ENV !== 'production') {
+            payload.devResetLink = resetLink;
+            if (!user.email) {
+                payload.message = 'No email on this account. Use the temporary reset link below (dev only), or ask an admin to reset your password.';
+            } else if (!mailResult.sent) {
+                payload.message = 'Email is not configured yet. Use the temporary reset link below (dev only).';
+            }
+        }
+        res.json(payload);
+    } catch (err) {
+        console.error('Forgot password error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.post('/api/reset-password', authLimiter, async (req, res) => {
+    const { token, newPassword } = req.body;
+
+    if (!token || !newPassword) {
+        return res.status(400).json({ error: 'Token and new password are required.' });
+    }
+    if (newPassword.length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    }
+
+    try {
+        const tokenHash = hashResetToken(token);
+        const result = await pool.query(
+            `SELECT id, user_id FROM password_reset_tokens
+             WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()`,
+            [tokenHash]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(400).json({ error: 'Invalid or expired reset link.' });
+        }
+
+        const row = result.rows[0];
+        await updateUserPassword(row.user_id, newPassword);
+        await pool.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = $1', [row.id]);
+        await pool.query(
+            'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+            [row.user_id]
+        );
+
+        res.json({ message: 'Password updated. You can sign in now.' });
+    } catch (err) {
+        console.error('Reset password error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+// --- Admin: list users + reset password ---
+app.get('/api/admin/users', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT u.id, u.username, u.email, u.role, u.created_at,
+                    a.unit_label, b.name AS building_name
+             FROM users u
+             LEFT JOIN apartments a ON a.owner_user_id = u.id
+             LEFT JOIN buildings b ON a.building_id = b.id
+             ORDER BY u.username`
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('List users error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/admin/users/:id/password', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const userId = Number(req.params.id);
+    const { newPassword } = req.body;
+
+    if (!userId || Number.isNaN(userId)) {
+        return res.status(400).json({ error: 'Valid user id is required.' });
+    }
+    if (!newPassword || newPassword.length < 8) {
+        return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    }
+
+    try {
+        const existing = await pool.query('SELECT id, username FROM users WHERE id = $1', [userId]);
+        if (existing.rows.length === 0) {
+            return res.status(404).json({ error: 'User not found.' });
+        }
+
+        await updateUserPassword(userId, newPassword);
+        await pool.query(
+            'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+            [userId]
+        );
+
+        res.json({ message: `Password updated for ${existing.rows[0].username}.` });
+    } catch (err) {
+        console.error('Admin reset password error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/admin/users/:id/email', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const userId = Number(req.params.id);
+    const { email } = req.body;
+    const normalized = email ? String(email).trim().toLowerCase() : null;
+
+    if (!userId || Number.isNaN(userId)) {
+        return res.status(400).json({ error: 'Valid user id is required.' });
+    }
+    if (normalized && !isValidEmail(normalized)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    try {
+        if (normalized) {
+            const clash = await pool.query(
+                'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(email) = $1 AND id <> $2',
+                [normalized, userId]
+            );
+            if (clash.rows.length > 0) {
+                return res.status(400).json({ error: 'Email is already used by another account.' });
+            }
+        }
+
+        const result = await pool.query(
+            'UPDATE users SET email = $1 WHERE id = $2 RETURNING id, username, email',
+            [normalized, userId]
+        );
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'User not found.' });
+        }
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error('Admin update email error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/portal/email', verifyToken, async (req, res) => {
+    const { email } = req.body;
+    const normalized = email ? String(email).trim().toLowerCase() : null;
+
+    if (normalized && !isValidEmail(normalized)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    try {
+        if (normalized) {
+            const clash = await pool.query(
+                'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(email) = $1 AND id <> $2',
+                [normalized, req.user.userId]
+            );
+            if (clash.rows.length > 0) {
+                return res.status(400).json({ error: 'Email is already used by another account.' });
+            }
+        }
+
+        const result = await pool.query(
+            'UPDATE users SET email = $1 WHERE id = $2 RETURNING email',
+            [normalized, req.user.userId]
+        );
+        res.json({ message: 'Email updated.', email: result.rows[0].email });
+    } catch (err) {
+        console.error('Update email error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
     }
 });
 
@@ -214,7 +442,8 @@ app.get('/api/portal/:category', verifyToken, async (req, res) => {
         // PERSONAL DETAILS TAB
         if (category === 'personal') {
             const profileQuery = `
-                SELECT u.username, u.role, a.unit_label, b.name as building_name, a.size_sqm
+                SELECT u.username, u.email, u.role, a.unit_label, b.name as building_name,
+                       b.address, a.size_sqm
                 FROM users u
                 LEFT JOIN apartments a ON a.owner_user_id = u.id
                 LEFT JOIN buildings b ON a.building_id = b.id
@@ -228,9 +457,11 @@ app.get('/api/portal/:category', verifyToken, async (req, res) => {
             return res.json({
                 data: {
                     username: prof.username,
+                    email: prof.email || '',
                     role: prof.role,
                     unit: prof.unit_label || "No Unit Assigned",
                     building: prof.building_name || "N/A",
+                    address: prof.address || "N/A",
                     size: prof.size_sqm ? `${prof.size_sqm} m²` : "N/A"
                 }
             });

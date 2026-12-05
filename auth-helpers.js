@@ -63,18 +63,42 @@ async function findUserByUsername(username) {
     return result.rows[0] || null;
 }
 
-async function insertUser(username, password) {
+async function insertUser(username, password, email = null) {
     const col = await resolvePasswordColumn();
     const hash = await hashPassword(password);
+    const normalizedEmail = email ? String(email).trim().toLowerCase() : null;
     await pool.query(
-        `INSERT INTO users (username, ${col}) VALUES ($1, $2)`,
-        [username.trim(), hash]
+        `INSERT INTO users (username, ${col}, email) VALUES ($1, $2, $3)`,
+        [username.trim(), hash, normalizedEmail]
     );
+}
+
+async function updateUserPassword(userId, password) {
+    const col = await resolvePasswordColumn();
+    const hash = await hashPassword(password);
+    await pool.query(`UPDATE users SET ${col} = $1 WHERE id = $2`, [hash, userId]);
+}
+
+async function findUserByUsernameOrEmail(identifier) {
+    const col = await resolvePasswordColumn();
+    const value = String(identifier || '').trim();
+    const result = await pool.query(
+        `SELECT id, username, email, role, ${col} AS stored_password
+         FROM users
+         WHERE LOWER(TRIM(username)) = LOWER($1)
+            OR (email IS NOT NULL AND LOWER(email) = LOWER($1))
+         LIMIT 1`,
+        [value]
+    );
+    return result.rows[0] || null;
 }
 
 module.exports = {
     resolvePasswordColumn,
     verifyPassword,
     findUserByUsername,
-    insertUser
+    findUserByUsernameOrEmail,
+    insertUser,
+    updateUserPassword,
+    hashPassword
 };

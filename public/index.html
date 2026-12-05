@@ -525,17 +525,26 @@
         </div>
         <h2 id="form-title">Sign In</h2>
         <form id="auth-form">
-            <div class="form-group">
-                <label for="username">Username</label>
+            <div class="form-group" id="username-group">
+                <label for="username" id="username-label">Username</label>
                 <input type="text" id="username" required placeholder="Enter your username">
             </div>
-            <div class="form-group">
+            <div class="form-group" id="email-group" style="display:none;">
+                <label for="email">Email</label>
+                <input type="email" id="email" placeholder="you@example.com">
+            </div>
+            <div class="form-group" id="password-group">
                 <label for="password">Password</label>
                 <input type="password" id="password" required placeholder="Enter your password">
+            </div>
+            <div class="form-group" id="confirm-password-group" style="display:none;">
+                <label for="confirm-password">Confirm new password</label>
+                <input type="password" id="confirm-password" placeholder="Confirm new password">
             </div>
             <button type="submit" id="submit-btn" class="btn btn-primary btn-full">Sign In</button>
         </form>
         <div class="toggle-text">
+            <p id="forgot-row"><span id="forgot-link">Forgot password?</span></p>
             <p id="toggle-message">Don't have an account? <span id="toggle-link">Register here</span></p>
         </div>
         <div id="auth-message"></div>
@@ -663,6 +672,52 @@
         <div class="modal-footer">
             <button class="btn btn-ghost" data-close="modal-assign-owner">Cancel</button>
             <button class="btn btn-primary" id="btn-save-owner">Assign Owner</button>
+        </div>
+    </div>
+</div>
+
+<!-- Admin Reset Password Modal -->
+<div class="modal-overlay" id="modal-reset-user-password">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Reset User Password</h3>
+            <button class="modal-close" data-close="modal-reset-user-password">×</button>
+        </div>
+        <div class="modal-body">
+            <p style="font-size:13px; color:var(--grey-600); margin-bottom:14px;">
+                User: <strong id="reset-user-label">—</strong>
+            </p>
+            <div class="form-group">
+                <label>New Password *</label>
+                <input type="password" id="input-admin-new-password" placeholder="At least 8 characters">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-reset-user-password">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-user-password">Save Password</button>
+        </div>
+    </div>
+</div>
+
+<!-- Admin Edit Email Modal -->
+<div class="modal-overlay" id="modal-edit-user-email">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Set User Email</h3>
+            <button class="modal-close" data-close="modal-edit-user-email">×</button>
+        </div>
+        <div class="modal-body">
+            <p style="font-size:13px; color:var(--grey-600); margin-bottom:14px;">
+                User: <strong id="email-user-label">—</strong>
+            </p>
+            <div class="form-group">
+                <label>Email</label>
+                <input type="email" id="input-admin-user-email" placeholder="owner@example.com">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-edit-user-email">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-user-email">Save Email</button>
         </div>
     </div>
 </div>
