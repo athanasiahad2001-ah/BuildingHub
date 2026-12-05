@@ -184,12 +184,17 @@ app.post('/api/forgot-password', authLimiter, async (req, res) => {
         let mailResult = { sent: false, reason: 'no_email_on_account' };
 
         if (user.email) {
-            mailResult = await sendMail({
-                to: user.email,
-                subject: 'BuildingHub password reset',
-                text: `Reset your BuildingHub password using this link (valid 1 hour):\n\n${resetLink}\n\nIf you did not request this, you can ignore this email.`,
-                html: `<p>Reset your BuildingHub password using this link (valid 1 hour):</p><p><a href="${resetLink}">${resetLink}</a></p><p>If you did not request this, you can ignore this email.</p>`
-            });
+            try {
+                mailResult = await sendMail({
+                    to: user.email,
+                    subject: 'BuildingHub password reset',
+                    text: `Reset your BuildingHub password using this link (valid 1 hour):\n\n${resetLink}\n\nIf you did not request this, you can ignore this email.`,
+                    html: `<p>Reset your BuildingHub password using this link (valid 1 hour):</p><p><a href="${resetLink}">${resetLink}</a></p><p>If you did not request this, you can ignore this email.</p>`
+                });
+            } catch (mailErr) {
+                console.error('Forgot password mail error:', mailErr.message);
+                mailResult = { sent: false, reason: 'smtp_send_failed', detail: mailErr.message };
+            }
         } else {
             console.log(`[forgot-password] User ${user.username} has no email. Reset link: ${resetLink}`);
         }
@@ -203,11 +208,14 @@ app.post('/api/forgot-password', authLimiter, async (req, res) => {
             } else if (!mailResult.sent) {
                 payload.message = 'Email is not configured yet. Use the temporary reset link below (dev only).';
             }
+        } else if (user.email && !mailResult.sent) {
+            // Keep response generic to callers, but log clearly for Render debugging
+            console.error('[forgot-password] Mail not sent:', mailResult.reason, mailResult.detail || '');
         }
         res.json(payload);
     } catch (err) {
         console.error('Forgot password error:', err.message);
-        res.status(500).json({ error: 'Database server error.' });
+        res.status(500).json({ error: 'Could not process password reset. Please try again or ask an admin.' });
     }
 });
 
