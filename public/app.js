@@ -786,7 +786,7 @@ async function renderBuildingDetail(buildingId) {
             <td>${a.size_sqm} m²</td>
             <td>${a.owner_username || '<span class="badge badge-amber">Unassigned</span>'}</td>
             <td class="action-cell">
-                <button class="btn btn-ghost btn-sm btn-edit-apt" data-id="${a.id}">Edit</button>
+                <button class="btn btn-primary btn-sm btn-edit-apt" data-id="${a.id}">Edit</button>
                 <button class="btn btn-ghost btn-sm btn-assign" data-id="${a.id}" data-label="${escapeHtml(a.unit_label)}">Assign</button>
                 <button class="btn btn-danger btn-sm btn-delete-apt" data-id="${a.id}">Delete</button>
             </td>
