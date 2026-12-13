@@ -91,6 +91,33 @@
             background: var(--white);
         }
 
+        .form-group input[type="checkbox"] {
+            width: auto;
+            padding: 0;
+            margin: 0;
+            border: none;
+            box-shadow: none;
+            flex-shrink: 0;
+        }
+
+        #building-facilities {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px 16px;
+            font-size: 13px;
+            color: var(--grey-600);
+        }
+
+        #building-facilities label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 0;
+            font-weight: 400;
+            cursor: pointer;
+            text-align: left;
+        }
+
         .form-group input:focus, .form-group select:focus, .form-group textarea:focus {
             outline: none;
             border-color: var(--amber);
@@ -714,7 +741,7 @@
             </div>
             <div class="form-group">
                 <label>Shared facilities</label>
-                <div id="building-facilities" style="display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;font-size:13px;color:var(--grey-600);"></div>
+                <div id="building-facilities"></div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
                 <div class="form-group">
@@ -883,6 +910,6 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-building-details"></script>
+<script src="app.js?v=20261213-facility-align"></script>
 </body>
 </html>

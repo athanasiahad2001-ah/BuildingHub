@@ -891,7 +891,7 @@ function ensureBuildingFacilityCheckboxes() {
     const wrap = document.getElementById('building-facilities');
     if (!wrap || wrap.dataset.ready === '1') return;
     wrap.innerHTML = Object.entries(BUILDING_FACILITY_LABELS).map(([key, label]) => `
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+        <label>
             <input type="checkbox" value="${key}" data-facility="${key}">
             <span>${label}</span>
         </label>`).join('');
