@@ -32,6 +32,17 @@ CREATE TABLE IF NOT EXISTS buildings (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+ALTER TABLE buildings
+    ADD COLUMN IF NOT EXISTS postal_code VARCHAR(20),
+    ADD COLUMN IF NOT EXISTS management_contact VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS shared_facilities TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS notes TEXT,
+    ADD COLUMN IF NOT EXISTS total_flats INTEGER CHECK (total_flats >= 0),
+    ADD COLUMN IF NOT EXISTS total_parking_spaces INTEGER CHECK (total_parking_spaces >= 0),
+    ADD COLUMN IF NOT EXISTS total_storage_units INTEGER CHECK (total_storage_units >= 0);
+
+UPDATE buildings SET shared_facilities = '{}' WHERE shared_facilities IS NULL;
+
 CREATE TABLE IF NOT EXISTS apartments (
     id SERIAL PRIMARY KEY,
     building_id INTEGER NOT NULL REFERENCES buildings(id) ON DELETE CASCADE,

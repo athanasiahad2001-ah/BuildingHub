@@ -552,17 +552,90 @@ app.get('/api/portal/:category', verifyToken, async (req, res) => {
 
  // Create a new building (admin only)
 
-app.post('/api/buildings', verifyToken, authorizeRoles('admin'), async (req, res) => {
-    const { name, address } = req.body;
- 
-    if (!name) {
-        return res.status(400).json({ error: "Building name is required." });
+const BUILDING_FACILITY_OPTIONS = [
+    'elevator',
+    'shared_rooftop',
+    'visitor_parking',
+    'garden',
+    'pool',
+    'gym',
+    'lobby',
+    'laundry',
+    'playground',
+    'security'
+];
+
+function parseOptionalCount(value, fieldName) {
+    if (value === undefined || value === null || value === '') return null;
+    const num = Number(value);
+    if (!Number.isInteger(num) || num < 0 || num > 2147483647) {
+        throw new Error(`${fieldName} must be a whole number from 0 to 2,147,483,647.`);
     }
- 
+    return num;
+}
+
+function normalizeFacilities(value) {
+    if (value == null || value === '') return [];
+    const list = Array.isArray(value) ? value : String(value).split(',');
+    const normalized = [...new Set(
+        list
+            .map((item) => String(item).trim().toLowerCase())
+            .filter(Boolean)
+    )];
+    const invalid = normalized.filter((item) => !BUILDING_FACILITY_OPTIONS.includes(item));
+    if (invalid.length) {
+        throw new Error('Invalid shared facility selected.');
+    }
+    return normalized;
+}
+
+function readBuildingPayload(body) {
+    if (!body.name || !String(body.name).trim()) {
+        throw new Error('Building name is required.');
+    }
+    return {
+        name: String(body.name).trim(),
+        address: body.address ? String(body.address).trim() : null,
+        postal_code: body.postal_code ? String(body.postal_code).trim() : null,
+        management_contact: body.management_contact ? String(body.management_contact).trim() : null,
+        shared_facilities: normalizeFacilities(body.shared_facilities),
+        notes: body.notes ? String(body.notes).trim() : null,
+        total_flats: parseOptionalCount(body.total_flats, 'total_flats'),
+        total_parking_spaces: parseOptionalCount(body.total_parking_spaces, 'total_parking_spaces'),
+        total_storage_units: parseOptionalCount(body.total_storage_units, 'total_storage_units')
+    };
+}
+
+app.get('/api/building-facility-options', verifyToken, authorizeRoles('admin'), (req, res) => {
+    res.json(BUILDING_FACILITY_OPTIONS);
+});
+
+app.post('/api/buildings', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    let payload;
+    try {
+        payload = readBuildingPayload(req.body);
+    } catch (err) {
+        return res.status(400).json({ error: err.message });
+    }
+
     try {
         const result = await pool.query(
-            'INSERT INTO buildings (name, address) VALUES ($1, $2) RETURNING *',
-            [name, address || null]
+            `INSERT INTO buildings (
+                name, address, postal_code, management_contact, shared_facilities,
+                notes, total_flats, total_parking_spaces, total_storage_units
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+             RETURNING *`,
+            [
+                payload.name,
+                payload.address,
+                payload.postal_code,
+                payload.management_contact,
+                payload.shared_facilities,
+                payload.notes,
+                payload.total_flats,
+                payload.total_parking_spaces,
+                payload.total_storage_units
+            ]
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
@@ -574,7 +647,11 @@ app.post('/api/buildings', verifyToken, authorizeRoles('admin'), async (req, res
 
 app.get('/api/buildings', verifyToken, authorizeRoles('admin'), async (req, res) => {
     try {
-        const result = await pool.query('SELECT * FROM buildings ORDER BY name');
+        const result = await pool.query(`
+            SELECT b.*, (SELECT COUNT(*)::integer FROM apartments a WHERE a.building_id = b.id) AS flats_added
+            FROM buildings b
+            ORDER BY b.name
+        `);
         res.json(result.rows);
     } catch (err) {
         console.error("List buildings error:", err.message);
@@ -600,16 +677,39 @@ app.get('/api/buildings/:id', verifyToken, authorizeRoles('admin'), async (req, 
 
 app.put('/api/buildings/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
     const { id } = req.params;
-    const { name, address } = req.body;
- 
-    if (!name) {
-        return res.status(400).json({ error: "Building name is required." });
+    let payload;
+    try {
+        payload = readBuildingPayload(req.body);
+    } catch (err) {
+        return res.status(400).json({ error: err.message });
     }
- 
+
     try {
         const result = await pool.query(
-            'UPDATE buildings SET name = $1, address = $2 WHERE id = $3 RETURNING *',
-            [name, address || null, id]
+            `UPDATE buildings SET
+                name = $1,
+                address = $2,
+                postal_code = $3,
+                management_contact = $4,
+                shared_facilities = $5,
+                notes = $6,
+                total_flats = $7,
+                total_parking_spaces = $8,
+                total_storage_units = $9
+             WHERE id = $10
+             RETURNING *`,
+            [
+                payload.name,
+                payload.address,
+                payload.postal_code,
+                payload.management_contact,
+                payload.shared_facilities,
+                payload.notes,
+                payload.total_flats,
+                payload.total_parking_spaces,
+                payload.total_storage_units,
+                id
+            ]
         );
         if (result.rows.length === 0) {
             return res.status(404).json({ error: "Building not found." });

@@ -7,9 +7,23 @@ let selectedBuildingName = null;
 let assignApartmentId = null;
 let assignApartmentLabel = null;
 let editingApartmentId = null;
+let editingBuildingId = null;
 let resetUserId = null;
 let emailUserId = null;
 let pendingResetToken = null;
+
+const BUILDING_FACILITY_LABELS = {
+    elevator: 'Elevator',
+    shared_rooftop: 'Shared rooftop',
+    visitor_parking: 'Visitor parking',
+    garden: 'Garden',
+    pool: 'Pool',
+    gym: 'Gym',
+    lobby: 'Lobby',
+    laundry: 'Laundry',
+    playground: 'Playground',
+    security: 'Security'
+};
 
 // UI Elements
 const formTitle = document.getElementById('form-title');
@@ -854,12 +868,98 @@ async function renderAdminBuildings() {
         await renderBuildingsList();
     }
 
-    document.getElementById('btn-new-building')?.addEventListener('click', () => openModal('modal-create-building'));
+    document.getElementById('btn-new-building')?.addEventListener('click', () => openBuildingModal());
     document.getElementById('btn-back-buildings')?.addEventListener('click', () => {
         selectedBuildingId = null;
         selectedBuildingName = null;
         renderAdminBuildings();
     });
+}
+
+function flatsAddedLabel(added, total) {
+    return total == null
+        ? `${added} ${added === 1 ? 'flat' : 'flats'} added`
+        : `${added} of ${total} flats added`;
+}
+
+function formatFacilities(list) {
+    if (!Array.isArray(list) || !list.length) return 'None listed';
+    return list.map((key) => BUILDING_FACILITY_LABELS[key] || key).join(', ');
+}
+
+function ensureBuildingFacilityCheckboxes() {
+    const wrap = document.getElementById('building-facilities');
+    if (!wrap || wrap.dataset.ready === '1') return;
+    wrap.innerHTML = Object.entries(BUILDING_FACILITY_LABELS).map(([key, label]) => `
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+            <input type="checkbox" value="${key}" data-facility="${key}">
+            <span>${label}</span>
+        </label>`).join('');
+    wrap.dataset.ready = '1';
+}
+
+function clearBuildingForm() {
+    ensureBuildingFacilityCheckboxes();
+    document.getElementById('input-building-name').value = '';
+    document.getElementById('input-building-address').value = '';
+    document.getElementById('input-building-postal').value = '';
+    document.getElementById('input-building-contact').value = '';
+    document.getElementById('input-building-notes').value = '';
+    document.getElementById('input-building-total-flats').value = '';
+    document.getElementById('input-building-total-parking').value = '';
+    document.getElementById('input-building-total-storage').value = '';
+    document.querySelectorAll('#building-facilities input[type="checkbox"]').forEach((box) => {
+        box.checked = false;
+    });
+}
+
+function fillBuildingForm(building) {
+    ensureBuildingFacilityCheckboxes();
+    document.getElementById('input-building-name').value = building.name || '';
+    document.getElementById('input-building-address').value = building.address || '';
+    document.getElementById('input-building-postal').value = building.postal_code || '';
+    document.getElementById('input-building-contact').value = building.management_contact || '';
+    document.getElementById('input-building-notes').value = building.notes || '';
+    document.getElementById('input-building-total-flats').value = building.total_flats ?? '';
+    document.getElementById('input-building-total-parking').value = building.total_parking_spaces ?? '';
+    document.getElementById('input-building-total-storage').value = building.total_storage_units ?? '';
+    const selected = new Set(Array.isArray(building.shared_facilities) ? building.shared_facilities : []);
+    document.querySelectorAll('#building-facilities input[type="checkbox"]').forEach((box) => {
+        box.checked = selected.has(box.value);
+    });
+}
+
+function readBuildingForm() {
+    const flats = document.getElementById('input-building-total-flats');
+    const parking = document.getElementById('input-building-total-parking');
+    const storage = document.getElementById('input-building-total-storage');
+    return {
+        name: document.getElementById('input-building-name').value.trim(),
+        address: document.getElementById('input-building-address').value.trim(),
+        postal_code: document.getElementById('input-building-postal').value.trim(),
+        management_contact: document.getElementById('input-building-contact').value.trim(),
+        notes: document.getElementById('input-building-notes').value.trim(),
+        total_flats: flats.value === '' ? null : flats.valueAsNumber,
+        total_parking_spaces: parking.value === '' ? null : parking.valueAsNumber,
+        total_storage_units: storage.value === '' ? null : storage.valueAsNumber,
+        shared_facilities: [...document.querySelectorAll('#building-facilities input[type="checkbox"]:checked')].map((box) => box.value)
+    };
+}
+
+function openBuildingModal(building = null) {
+    ensureBuildingFacilityCheckboxes();
+    if (building) {
+        editingBuildingId = building.id;
+        fillBuildingForm(building);
+        document.getElementById('building-modal-title').innerText = 'Edit Building';
+        document.getElementById('btn-save-building').innerText = 'Save Changes';
+    } else {
+        editingBuildingId = null;
+        clearBuildingForm();
+        document.getElementById('building-modal-title').innerText = 'Add New Building';
+        document.getElementById('btn-save-building').innerText = 'Create Building';
+    }
+    openModal('modal-create-building');
 }
 
 async function renderBuildingsList() {
@@ -872,7 +972,7 @@ async function renderBuildingsList() {
                 <p>Create your first building to get started.</p>
                 <button class="btn btn-primary" style="margin-top:16px;" id="btn-new-building-empty">+ Add Building</button>
             </div>`;
-        document.getElementById('btn-new-building-empty')?.addEventListener('click', () => openModal('modal-create-building'));
+        document.getElementById('btn-new-building-empty')?.addEventListener('click', () => openBuildingModal());
         return;
     }
 
@@ -883,10 +983,15 @@ async function renderBuildingsList() {
                 <div class="building-card-header">
                     <div class="building-card-icon">🏢</div>
                     <h3>${escapeHtml(b.name)}</h3>
-                    <p>${escapeHtml(b.address || 'No address')}</p>
+                    <p>${escapeHtml(b.address || 'No address')}${b.postal_code ? `, ${escapeHtml(b.postal_code)}` : ''}</p>
+                    <p>${flatsAddedLabel(b.flats_added, b.total_flats)}</p>
+                    <p>Parking: ${b.total_parking_spaces ?? '—'} · Storage: ${b.total_storage_units ?? '—'}</p>
+                    <p style="font-size:12px;">Facilities: ${escapeHtml(formatFacilities(b.shared_facilities))}</p>
+                    ${b.management_contact ? `<p style="font-size:12px;">Contact: ${escapeHtml(b.management_contact)}</p>` : ''}
                 </div>
                 <div class="building-card-footer">
                     <button class="btn btn-primary btn-sm btn-manage" data-id="${b.id}" data-name="${escapeHtml(b.name)}">Manage</button>
+                    <button class="btn btn-ghost btn-sm btn-edit-building" data-id="${b.id}">Edit</button>
                     <button class="btn btn-danger btn-sm btn-delete-building" data-id="${b.id}">Delete</button>
                 </div>
             </div>`;
@@ -900,6 +1005,14 @@ async function renderBuildingsList() {
             selectedBuildingId = parseInt(btn.dataset.id);
             selectedBuildingName = btn.dataset.name;
             renderAdminBuildings();
+        });
+    });
+
+    document.querySelectorAll('.btn-edit-building').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const building = buildings.find((item) => String(item.id) === String(btn.dataset.id));
+            if (building) openBuildingModal(building);
         });
     });
 
@@ -991,10 +1104,26 @@ async function renderBuildingDetail(buildingId) {
             <span class="current">${escapeHtml(building.name)}</span>
         </div>
 
+        <div class="card" style="margin-bottom:24px;">
+            <div class="card-header">
+                <span class="card-title">Building details</span>
+                <button class="btn btn-primary btn-sm" id="btn-edit-building-detail">Edit Building</button>
+            </div>
+            <div class="card-body" style="display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;font-size:13px;">
+                <p><strong>Address:</strong> ${escapeHtml(building.address || '—')}${building.postal_code ? `, ${escapeHtml(building.postal_code)}` : ''}</p>
+                <p><strong>Management contact:</strong> ${escapeHtml(building.management_contact || '—')}</p>
+                <p><strong>Total flats:</strong> ${building.total_flats ?? '—'} <span style="color:var(--grey-400);">(${apartments.length} added)</span></p>
+                <p><strong>Parking spaces:</strong> ${building.total_parking_spaces ?? '—'}</p>
+                <p><strong>Storage units:</strong> ${building.total_storage_units ?? '—'}</p>
+                <p><strong>Shared facilities:</strong> ${escapeHtml(formatFacilities(building.shared_facilities))}</p>
+                <p style="grid-column:1 / -1;"><strong>Notes:</strong> ${escapeHtml(building.notes || '—')}</p>
+            </div>
+        </div>
+
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:24px;">
             <div class="card">
                 <div class="card-header">
-                    <span class="card-title">Apartments (${apartments.length})</span>
+                    <span class="card-title">${flatsAddedLabel(apartments.length, building.total_flats)}</span>
                     <button class="btn btn-primary btn-sm" id="btn-add-apartment">+ Add</button>
                 </div>
                 <div class="card-body table-wrap">
@@ -1035,6 +1164,10 @@ async function renderBuildingDetail(buildingId) {
     document.getElementById('crumb-buildings')?.addEventListener('click', () => {
         selectedBuildingId = null;
         renderAdminBuildings();
+    });
+
+    document.getElementById('btn-edit-building-detail')?.addEventListener('click', () => {
+        openBuildingModal(building);
     });
 
     document.getElementById('btn-add-apartment')?.addEventListener('click', () => {
@@ -1191,24 +1324,52 @@ document.querySelectorAll('[data-close]').forEach(btn => {
             document.querySelector('#modal-add-apartment .modal-header h3').innerText = 'Add Apartment';
             document.getElementById('btn-save-apartment').innerText = 'Add Apartment';
         }
+        if (btn.dataset.close === 'modal-create-building') {
+            editingBuildingId = null;
+            clearBuildingForm();
+            document.getElementById('building-modal-title').innerText = 'Add New Building';
+            document.getElementById('btn-save-building').innerText = 'Create Building';
+        }
     });
 });
 
 document.getElementById('btn-save-building')?.addEventListener('click', async () => {
-    const name = document.getElementById('input-building-name').value.trim();
-    const address = document.getElementById('input-building-address').value.trim();
-    if (!name) return alert('Building name is required.');
+    ensureBuildingFacilityCheckboxes();
+    const payload = readBuildingForm();
+    if (!payload.name) return alert('Building name is required.');
+    const countInputs = [
+        document.getElementById('input-building-total-flats'),
+        document.getElementById('input-building-total-parking'),
+        document.getElementById('input-building-total-storage')
+    ];
+    if (!countInputs.every((input) => input.reportValidity())) return;
+
     try {
-        await apiFetch('/api/buildings', { method: 'POST', body: JSON.stringify({ name, address }) });
+        if (editingBuildingId) {
+            await apiFetch(`/api/buildings/${editingBuildingId}`, {
+                method: 'PUT',
+                body: JSON.stringify(payload)
+            });
+        } else {
+            await apiFetch('/api/buildings', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+        }
         closeModal('modal-create-building');
-        document.getElementById('input-building-name').value = '';
-        document.getElementById('input-building-address').value = '';
+        editingBuildingId = null;
+        clearBuildingForm();
+        document.getElementById('building-modal-title').innerText = 'Add New Building';
+        document.getElementById('btn-save-building').innerText = 'Create Building';
         currentView = 'admin-buildings';
         renderAdminBuildings();
     } catch (err) {
         alert(err.message);
     }
 });
+
+// Prefill facility checkboxes once DOM is ready
+ensureBuildingFacilityCheckboxes();
 
 function clearApartmentForm() {
     document.getElementById('input-apt-label').value = '';

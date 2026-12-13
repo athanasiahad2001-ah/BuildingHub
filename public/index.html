@@ -686,21 +686,53 @@
 
 <!-- ===================== MODALS ===================== -->
 
-<!-- Create Building Modal -->
+<!-- Create / Edit Building Modal -->
 <div class="modal-overlay" id="modal-create-building">
-    <div class="modal">
+    <div class="modal" style="max-width:620px;">
         <div class="modal-header">
-            <h3>Add New Building</h3>
+            <h3 id="building-modal-title">Add New Building</h3>
             <button class="modal-close" data-close="modal-create-building">×</button>
         </div>
-        <div class="modal-body">
+        <div class="modal-body" style="max-height:70vh; overflow-y:auto;">
             <div class="form-group">
                 <label>Building Name *</label>
                 <input type="text" id="input-building-name" placeholder="e.g. Sunset Residences">
             </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label>Address</label>
+                    <input type="text" id="input-building-address" placeholder="e.g. 12 Makarios Ave, Nicosia">
+                </div>
+                <div class="form-group">
+                    <label>Postal code</label>
+                    <input type="text" id="input-building-postal" placeholder="e.g. 1065">
+                </div>
+            </div>
             <div class="form-group">
-                <label>Address</label>
-                <input type="text" id="input-building-address" placeholder="e.g. 12 Makarios Ave, Nicosia">
+                <label>Management contact</label>
+                <input type="text" id="input-building-contact" placeholder="Phone or email for residents">
+            </div>
+            <div class="form-group">
+                <label>Shared facilities</label>
+                <div id="building-facilities" style="display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;font-size:13px;color:var(--grey-600);"></div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label for="input-building-total-flats">Total flats</label>
+                    <input type="number" id="input-building-total-flats" min="0" max="2147483647" step="1" placeholder="e.g. 12">
+                </div>
+                <div class="form-group">
+                    <label for="input-building-total-parking">Total parking spaces</label>
+                    <input type="number" id="input-building-total-parking" min="0" max="2147483647" step="1" placeholder="0 if none">
+                </div>
+                <div class="form-group">
+                    <label for="input-building-total-storage">Total storage units</label>
+                    <input type="number" id="input-building-total-storage" min="0" max="2147483647" step="1" placeholder="0 if none">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Building notes</label>
+                <textarea id="input-building-notes" rows="3" placeholder="e.g. visitor parking behind Block A"></textarea>
             </div>
         </div>
         <div class="modal-footer">
@@ -851,6 +883,6 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-admin-lists"></script>
+<script src="app.js?v=20261213-building-details"></script>
 </body>
 </html>
