@@ -160,6 +160,21 @@ CREATE INDEX IF NOT EXISTS vendors_category_idx ON vendors (category);
 CREATE INDEX IF NOT EXISTS vendors_building_id_idx ON vendors (building_id);
 CREATE INDEX IF NOT EXISTS vendors_is_active_idx ON vendors (is_active);
 
+-- Many-to-many: empty set means "all buildings" (same as legacy vendors.building_id IS NULL)
+CREATE TABLE IF NOT EXISTS vendor_buildings (
+    vendor_id INTEGER NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
+    building_id INTEGER NOT NULL REFERENCES buildings(id) ON DELETE CASCADE,
+    PRIMARY KEY (vendor_id, building_id)
+);
+
+CREATE INDEX IF NOT EXISTS vendor_buildings_building_id_idx ON vendor_buildings (building_id);
+
+INSERT INTO vendor_buildings (vendor_id, building_id)
+SELECT v.id, v.building_id
+FROM vendors v
+WHERE v.building_id IS NOT NULL
+ON CONFLICT DO NOTHING;
+
 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS vendor_id INTEGER REFERENCES vendors(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS expenses_vendor_id_idx ON expenses (vendor_id);
 

@@ -1482,13 +1482,12 @@ app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('adm
         }
 
         if (vendorId) {
-            const vendorCheck = await client.query(
-                `SELECT id FROM vendors
-                 WHERE id = $1 AND is_active = TRUE
-                   AND (building_id IS NULL OR building_id = $2)`,
-                [vendorId, buildingId]
+            const active = await client.query(
+                'SELECT id FROM vendors WHERE id = $1 AND is_active = TRUE',
+                [vendorId]
             );
-            if (vendorCheck.rows.length === 0) {
+            const serves = active.rows.length > 0 && await vendorServesBuilding(client, vendorId, buildingId);
+            if (!serves) {
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: 'Vendor not found for this building.' });
             }
@@ -1665,6 +1664,36 @@ function parseVendorCostAmount(value) {
     return { value: Math.round(amount * 100) / 100 };
 }
 
+function parseBuildingIds(body) {
+    // Prefer building_ids[]; empty array = all buildings.
+    // Legacy building_id still accepted (null/'' = all, number = single).
+    if (Object.prototype.hasOwnProperty.call(body, 'building_ids')) {
+        if (!Array.isArray(body.building_ids)) {
+            return { error: 'building_ids must be an array.' };
+        }
+        const ids = [...new Set(
+            body.building_ids
+                .map((id) => Number(id))
+                .filter((id) => Number.isInteger(id) && id > 0)
+        )];
+        return { buildingIds: ids };
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'building_id')) {
+        const raw = body.building_id;
+        if (raw === '' || raw === null || raw === undefined) {
+            return { buildingIds: [] };
+        }
+        const id = Number(raw);
+        if (!Number.isInteger(id) || id <= 0) {
+            return { error: 'building_id must be a positive integer or empty for all buildings.' };
+        }
+        return { buildingIds: [id] };
+    }
+
+    return { buildingIds: [] };
+}
+
 function parseVendorPayload(body) {
     const name = normalizeOptionalText(body.name, 150);
     const category = normalizeOptionalText(body.category, 50);
@@ -1677,10 +1706,8 @@ function parseVendorPayload(body) {
     const costNotes = normalizeOptionalText(body.cost_notes, 1000);
     const costParsed = parseVendorCostAmount(body.cost_amount);
     if (costParsed && costParsed.error) return { error: costParsed.error };
-    const buildingIdRaw = body.building_id;
-    const buildingId = buildingIdRaw === '' || buildingIdRaw === null || buildingIdRaw === undefined
-        ? null
-        : Number(buildingIdRaw);
+    const buildingsParsed = parseBuildingIds(body || {});
+    if (buildingsParsed.error) return { error: buildingsParsed.error };
     const isActive = body.is_active === undefined ? true : Boolean(body.is_active);
 
     if (!name) return { error: 'Company/name is required.' };
@@ -1690,10 +1717,8 @@ function parseVendorPayload(body) {
     if (emailRaw && !isValidEmail(emailRaw)) {
         return { error: 'Email is not valid.' };
     }
-    if (buildingId !== null && (!Number.isInteger(buildingId) || buildingId <= 0)) {
-        return { error: 'building_id must be a positive integer or empty for all buildings.' };
-    }
 
+    const buildingIds = buildingsParsed.buildingIds;
     return {
         data: {
             name,
@@ -1706,10 +1731,98 @@ function parseVendorPayload(body) {
             cost_amount: costParsed ? costParsed.value : null,
             cost_unit: costUnit,
             cost_notes: costNotes,
-            building_id: buildingId,
+            building_ids: buildingIds,
+            // Legacy single field: first building or null (= all)
+            building_id: buildingIds.length ? buildingIds[0] : null,
             is_active: isActive
         }
     };
+}
+
+async function assertBuildingsExist(client, buildingIds) {
+    if (!buildingIds.length) return;
+    const found = await client.query(
+        'SELECT id FROM buildings WHERE id = ANY($1::int[])',
+        [buildingIds]
+    );
+    if (found.rows.length !== buildingIds.length) {
+        const error = new Error('One or more buildings were not found.');
+        error.statusCode = 400;
+        throw error;
+    }
+}
+
+async function setVendorBuildings(client, vendorId, buildingIds) {
+    await client.query('DELETE FROM vendor_buildings WHERE vendor_id = $1', [vendorId]);
+    if (!buildingIds.length) {
+        // Empty = all buildings; keep legacy column null
+        await client.query('UPDATE vendors SET building_id = NULL WHERE id = $1', [vendorId]);
+        return;
+    }
+    await client.query(
+        `INSERT INTO vendor_buildings (vendor_id, building_id)
+         SELECT $1, UNNEST($2::int[])
+         ON CONFLICT DO NOTHING`,
+        [vendorId, buildingIds]
+    );
+    // Keep legacy building_id as first linked building for older clients
+    await client.query(
+        'UPDATE vendors SET building_id = $1 WHERE id = $2',
+        [buildingIds[0], vendorId]
+    );
+}
+
+async function fetchVendorRow(vendorId) {
+    const result = await pool.query(
+        `SELECT v.*,
+                COALESCE(
+                    json_agg(
+                        json_build_object('id', b.id, 'name', b.name)
+                        ORDER BY b.name
+                    ) FILTER (WHERE b.id IS NOT NULL),
+                    '[]'::json
+                ) AS buildings,
+                COALESCE(
+                    array_agg(b.id ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL),
+                    '{}'::int[]
+                ) AS building_ids
+         FROM vendors v
+         LEFT JOIN vendor_buildings vb ON vb.vendor_id = v.id
+         LEFT JOIN buildings b ON b.id = vb.building_id
+         WHERE v.id = $1
+         GROUP BY v.id`,
+        [vendorId]
+    );
+    if (!result.rows.length) return null;
+    const row = result.rows[0];
+    const buildings = Array.isArray(row.buildings) ? row.buildings : [];
+    return {
+        ...row,
+        buildings,
+        building_ids: buildings.map((b) => b.id),
+        building_name: buildings.length
+            ? buildings.map((b) => b.name).join(', ')
+            : 'All buildings',
+        // Legacy: null means all buildings
+        building_id: buildings.length ? buildings[0].id : null
+    };
+}
+
+async function vendorServesBuilding(clientOrPool, vendorId, buildingId) {
+    const result = await clientOrPool.query(
+        `SELECT
+            EXISTS (SELECT 1 FROM vendors WHERE id = $1) AS vendor_exists,
+            EXISTS (SELECT 1 FROM vendor_buildings WHERE vendor_id = $1) AS has_links,
+            EXISTS (
+                SELECT 1 FROM vendor_buildings
+                WHERE vendor_id = $1 AND building_id = $2
+            ) AS linked`,
+        [vendorId, buildingId]
+    );
+    const row = result.rows[0];
+    if (!row.vendor_exists) return false;
+    // No links => serves all buildings
+    return !row.has_links || row.linked;
 }
 
 app.get('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req, res) => {
@@ -1717,6 +1830,7 @@ app.get('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req, 
         const category = req.query.category ? String(req.query.category).trim() : '';
         const q = req.query.q ? String(req.query.q).trim() : '';
         const activeOnly = String(req.query.active || '') === '1';
+        const buildingId = req.query.building_id ? Number(req.query.building_id) : null;
 
         const clauses = [];
         const params = [];
@@ -1727,6 +1841,16 @@ app.get('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req, 
         }
         if (activeOnly) {
             clauses.push('v.is_active = TRUE');
+        }
+        if (Number.isInteger(buildingId) && buildingId > 0) {
+            params.push(buildingId);
+            clauses.push(`(
+                NOT EXISTS (SELECT 1 FROM vendor_buildings vb0 WHERE vb0.vendor_id = v.id)
+                OR EXISTS (
+                    SELECT 1 FROM vendor_buildings vb1
+                    WHERE vb1.vendor_id = v.id AND vb1.building_id = $${params.length}
+                )
+            )`);
         }
         if (q) {
             params.push(`%${q.toLowerCase()}%`);
@@ -1741,14 +1865,36 @@ app.get('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req, 
 
         const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
         const result = await pool.query(
-            `SELECT v.*, b.name AS building_name
+            `SELECT v.*,
+                    COALESCE(
+                        json_agg(
+                            json_build_object('id', b.id, 'name', b.name)
+                            ORDER BY b.name
+                        ) FILTER (WHERE b.id IS NOT NULL),
+                        '[]'::json
+                    ) AS buildings
              FROM vendors v
-             LEFT JOIN buildings b ON b.id = v.building_id
+             LEFT JOIN vendor_buildings vb ON vb.vendor_id = v.id
+             LEFT JOIN buildings b ON b.id = vb.building_id
              ${where}
+             GROUP BY v.id
              ORDER BY v.category ASC, LOWER(v.name) ASC`,
             params
         );
-        res.json({ categories: VENDOR_CATEGORIES, data: result.rows });
+
+        const data = result.rows.map((row) => {
+            const buildings = Array.isArray(row.buildings) ? row.buildings : [];
+            return {
+                ...row,
+                buildings,
+                building_ids: buildings.map((b) => b.id),
+                building_name: buildings.length
+                    ? buildings.map((b) => b.name).join(', ')
+                    : 'All buildings',
+                building_id: buildings.length ? buildings[0].id : null
+            };
+        });
+        res.json({ categories: VENDOR_CATEGORIES, data });
     } catch (err) {
         console.error('List vendors error:', err.message);
         res.status(500).json({ error: 'Database server error.' });
@@ -1760,15 +1906,12 @@ app.post('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req,
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const v = parsed.data;
 
+    const client = await pool.connect();
     try {
-        if (v.building_id) {
-            const building = await pool.query('SELECT id FROM buildings WHERE id = $1', [v.building_id]);
-            if (building.rows.length === 0) {
-                return res.status(400).json({ error: 'Building not found.' });
-            }
-        }
+        await client.query('BEGIN');
+        await assertBuildingsExist(client, v.building_ids);
 
-        const result = await pool.query(
+        const result = await client.query(
             `INSERT INTO vendors (
                 name, category, contact_person, phone, email, website, notes,
                 cost_amount, cost_unit, cost_notes, building_id, is_active
@@ -1776,21 +1919,23 @@ app.post('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req,
              RETURNING *`,
             [
                 v.name, v.category, v.contact_person, v.phone, v.email, v.website,
-                v.notes, v.cost_amount, v.cost_unit, v.cost_notes, v.building_id, v.is_active
+                v.notes, v.cost_amount, v.cost_unit, v.cost_notes,
+                v.building_ids.length ? v.building_ids[0] : null,
+                v.is_active
             ]
         );
 
-        const full = await pool.query(
-            `SELECT v.*, b.name AS building_name
-             FROM vendors v
-             LEFT JOIN buildings b ON b.id = v.building_id
-             WHERE v.id = $1`,
-            [result.rows[0].id]
-        );
-        res.status(201).json(full.rows[0]);
+        await setVendorBuildings(client, result.rows[0].id, v.building_ids);
+        await client.query('COMMIT');
+
+        const full = await fetchVendorRow(result.rows[0].id);
+        res.status(201).json(full);
     } catch (err) {
+        await client.query('ROLLBACK');
         console.error('Create vendor error:', err.message);
-        res.status(500).json({ error: 'Database server error.' });
+        res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Database server error.' });
+    } finally {
+        client.release();
     }
 });
 
@@ -1804,15 +1949,12 @@ app.put('/api/admin/vendors/:id', verifyToken, authorizeRoles('admin'), async (r
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const v = parsed.data;
 
+    const client = await pool.connect();
     try {
-        if (v.building_id) {
-            const building = await pool.query('SELECT id FROM buildings WHERE id = $1', [v.building_id]);
-            if (building.rows.length === 0) {
-                return res.status(400).json({ error: 'Building not found.' });
-            }
-        }
+        await client.query('BEGIN');
+        await assertBuildingsExist(client, v.building_ids);
 
-        const result = await pool.query(
+        const result = await client.query(
             `UPDATE vendors SET
                 name = $1,
                 category = $2,
@@ -1831,25 +1973,28 @@ app.put('/api/admin/vendors/:id', verifyToken, authorizeRoles('admin'), async (r
              RETURNING *`,
             [
                 v.name, v.category, v.contact_person, v.phone, v.email, v.website,
-                v.notes, v.cost_amount, v.cost_unit, v.cost_notes, v.building_id, v.is_active, id
+                v.notes, v.cost_amount, v.cost_unit, v.cost_notes,
+                v.building_ids.length ? v.building_ids[0] : null,
+                v.is_active, id
             ]
         );
 
         if (result.rows.length === 0) {
+            await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Vendor not found.' });
         }
 
-        const full = await pool.query(
-            `SELECT v.*, b.name AS building_name
-             FROM vendors v
-             LEFT JOIN buildings b ON b.id = v.building_id
-             WHERE v.id = $1`,
-            [id]
-        );
-        res.json(full.rows[0]);
+        await setVendorBuildings(client, id, v.building_ids);
+        await client.query('COMMIT');
+
+        const full = await fetchVendorRow(id);
+        res.json(full);
     } catch (err) {
+        await client.query('ROLLBACK');
         console.error('Update vendor error:', err.message);
-        res.status(500).json({ error: 'Database server error.' });
+        res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Database server error.' });
+    } finally {
+        client.release();
     }
 });
 
@@ -1892,13 +2037,8 @@ app.put('/api/expenses/:id', verifyToken, authorizeRoles('admin'), async (req, r
         }
 
         if (vendorId) {
-            const vendorCheck = await pool.query(
-                `SELECT id FROM vendors
-                 WHERE id = $1
-                   AND (building_id IS NULL OR building_id = $2)`,
-                [vendorId, existing.rows[0].building_id]
-            );
-            if (vendorCheck.rows.length === 0) {
+            const serves = await vendorServesBuilding(pool, vendorId, existing.rows[0].building_id);
+            if (!serves) {
                 return res.status(400).json({ error: 'Vendor not found for this building.' });
             }
         }
@@ -2095,11 +2235,15 @@ app.post('/api/admin/votes', verifyToken, authorizeRoles('admin'), async (req, r
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: 'Each option needs a vendor_id.' });
             }
+            const serves = await vendorServesBuilding(client, vendorId, buildingId);
+            if (!serves) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: `Vendor ${vendorId} is not available for this building.` });
+            }
             const vendor = await client.query(
                 `SELECT id, name, cost_amount, cost_unit, cost_notes
-                 FROM vendors
-                 WHERE id = $1 AND (building_id IS NULL OR building_id = $2)`,
-                [vendorId, buildingId]
+                 FROM vendors WHERE id = $1`,
+                [vendorId]
             );
             if (vendor.rows.length === 0) {
                 await client.query('ROLLBACK');

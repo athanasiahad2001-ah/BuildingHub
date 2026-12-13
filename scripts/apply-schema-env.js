@@ -62,7 +62,11 @@ function loadEnv(filePath) {
          EXISTS (
            SELECT 1 FROM information_schema.tables
            WHERE table_schema = 'public' AND table_name = 'vendor_votes'
-         ) AS votes_table`
+         ) AS votes_table,
+         EXISTS (
+           SELECT 1 FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = 'vendor_buildings'
+         ) AS vendor_buildings_table`
     );
     console.log(`Schema OK on ${envPath}:`, checks.rows[0]);
   } catch (err) {

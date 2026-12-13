@@ -1327,17 +1327,14 @@
                 <label for="input-vendor-name">Company / name *</label>
                 <input type="text" id="input-vendor-name" placeholder="e.g. AquaClean Services">
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-                <div class="form-group">
-                    <label for="input-vendor-category">Category *</label>
-                    <select id="input-vendor-category"></select>
-                </div>
-                <div class="form-group">
-                    <label for="input-vendor-building">Building</label>
-                    <select id="input-vendor-building">
-                        <option value="">All buildings</option>
-                    </select>
-                </div>
+            <div class="form-group">
+                <label for="input-vendor-category">Category *</label>
+                <select id="input-vendor-category"></select>
+            </div>
+            <div class="form-group">
+                <label>Buildings served</label>
+                <p style="font-size:12px;color:var(--grey-400);margin:0 0 8px;">Choose one or more buildings, or “All buildings”.</p>
+                <div id="input-vendor-buildings" style="max-height:160px;overflow-y:auto;border:1px solid var(--grey-200);border-radius:8px;padding:10px;"></div>
             </div>
             <div class="form-group">
                 <label for="input-vendor-contact">Contact person</label>
@@ -1465,6 +1462,6 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-vendors-votes"></script>
+<script src="app.js?v=20261213-vendor-buildings-m2m"></script>
 </body>
 </html>

@@ -727,10 +727,30 @@ function formatVendorCost(vendor) {
     return `${amount}${unit}`;
 }
 
+function vendorBuildingIds(vendor) {
+    if (Array.isArray(vendor.building_ids) && vendor.building_ids.length) {
+        return vendor.building_ids.map(Number);
+    }
+    if (Array.isArray(vendor.buildings) && vendor.buildings.length) {
+        return vendor.buildings.map((b) => Number(b.id));
+    }
+    if (vendor.building_id) return [Number(vendor.building_id)];
+    return [];
+}
+
+function vendorBuildingChips(vendor) {
+    const buildings = Array.isArray(vendor.buildings) ? vendor.buildings : [];
+    if (!buildings.length) {
+        return '<span class="badge badge-blue">All buildings</span>';
+    }
+    return buildings
+        .map((b) => `<span class="badge badge-blue">${escapeHtml(b.name)}</span>`)
+        .join('');
+}
+
 function clearVendorForm() {
     document.getElementById('input-vendor-name').value = '';
     document.getElementById('input-vendor-category').value = VENDOR_CATEGORIES[0];
-    document.getElementById('input-vendor-building').value = '';
     document.getElementById('input-vendor-contact').value = '';
     document.getElementById('input-vendor-phone').value = '';
     document.getElementById('input-vendor-email').value = '';
@@ -740,26 +760,70 @@ function clearVendorForm() {
     document.getElementById('input-vendor-cost-notes').value = '';
     document.getElementById('input-vendor-notes').value = '';
     document.getElementById('input-vendor-active').checked = true;
+    setVendorBuildingSelection([]);
+}
+
+function setVendorBuildingSelection(selectedIds) {
+    const wrap = document.getElementById('input-vendor-buildings');
+    if (!wrap) return;
+    const ids = new Set((selectedIds || []).map(String));
+    const allBox = wrap.querySelector('#vendor-building-all');
+    const boxes = [...wrap.querySelectorAll('input[data-vendor-building]')];
+    const allSelected = ids.size === 0;
+    if (allBox) allBox.checked = allSelected;
+    boxes.forEach((box) => {
+        box.checked = !allSelected && ids.has(String(box.value));
+        box.disabled = allSelected;
+    });
+}
+
+function readVendorBuildingIds() {
+    const wrap = document.getElementById('input-vendor-buildings');
+    if (!wrap) return [];
+    const allBox = wrap.querySelector('#vendor-building-all');
+    if (allBox?.checked) return [];
+    return [...wrap.querySelectorAll('input[data-vendor-building]:checked')]
+        .map((box) => Number(box.value))
+        .filter((id) => Number.isInteger(id) && id > 0);
 }
 
 async function populateVendorFormSelects() {
     const categorySelect = document.getElementById('input-vendor-category');
-    const buildingSelect = document.getElementById('input-vendor-building');
-    if (categorySelect && !categorySelect.options.length) {
-        categorySelect.innerHTML = VENDOR_CATEGORIES
-            .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
-            .join('');
-    } else if (categorySelect && categorySelect.options.length !== VENDOR_CATEGORIES.length) {
+    const buildingWrap = document.getElementById('input-vendor-buildings');
+    if (categorySelect) {
         categorySelect.innerHTML = VENDOR_CATEGORIES
             .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
             .join('');
     }
 
-    if (buildingSelect) {
+    if (buildingWrap) {
         const buildings = await apiFetch('/api/buildings');
-        buildingSelect.innerHTML = `<option value="">All buildings</option>` + buildings
-            .map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`)
-            .join('');
+        buildingWrap.innerHTML = `
+            <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:500;cursor:pointer;">
+                <input type="checkbox" id="vendor-building-all" checked>
+                All buildings
+            </label>
+            ${buildings.map((b) => `
+                <label style="display:flex;align-items:center;gap:8px;margin:0 0 6px;font-weight:400;cursor:pointer;">
+                    <input type="checkbox" data-vendor-building value="${b.id}" disabled>
+                    ${escapeHtml(b.name)}
+                </label>`).join('') || '<p style="font-size:13px;color:var(--grey-400);margin:0;">No buildings yet.</p>'}`;
+
+        const allBox = buildingWrap.querySelector('#vendor-building-all');
+        allBox?.addEventListener('change', () => {
+            if (allBox.checked) setVendorBuildingSelection([]);
+            else {
+                const first = buildingWrap.querySelector('input[data-vendor-building]');
+                setVendorBuildingSelection(first ? [Number(first.value)] : []);
+            }
+        });
+        buildingWrap.querySelectorAll('input[data-vendor-building]').forEach((box) => {
+            box.addEventListener('change', () => {
+                const selected = readVendorBuildingIds();
+                if (!selected.length) setVendorBuildingSelection([]);
+                else setVendorBuildingSelection(selected);
+            });
+        });
     }
 }
 
@@ -771,7 +835,7 @@ async function openVendorModal(vendor = null) {
     if (vendor) {
         document.getElementById('input-vendor-name').value = vendor.name || '';
         document.getElementById('input-vendor-category').value = vendor.category || VENDOR_CATEGORIES[0];
-        document.getElementById('input-vendor-building').value = vendor.building_id || '';
+        setVendorBuildingSelection(vendorBuildingIds(vendor));
         document.getElementById('input-vendor-contact').value = vendor.contact_person || '';
         document.getElementById('input-vendor-phone').value = vendor.phone || '';
         document.getElementById('input-vendor-email').value = vendor.email || '';
@@ -805,7 +869,7 @@ function renderVendorCard(vendor) {
             <div class="vendor-card-meta">
                 <span class="badge badge-amber">${escapeHtml(vendor.category)}</span>
                 <span class="badge ${vendor.is_active ? 'badge-green' : 'badge-grey'}">${vendor.is_active ? 'Active' : 'Inactive'}</span>
-                <span class="badge badge-blue">${escapeHtml(vendor.building_name || 'All buildings')}</span>
+                ${vendorBuildingChips(vendor)}
                 ${formatVendorCost(vendor) ? `<span class="badge badge-green">${escapeHtml(formatVendorCost(vendor))}</span>` : ''}
             </div>
             <div class="vendor-card-contacts">
@@ -1735,10 +1799,8 @@ function addVoteOptionRow(prefill = {}) {
 }
 
 async function openCreateVoteModal(buildingId, expenses = []) {
-    const vendorsResult = await apiFetch(`/api/admin/vendors?active=1`);
-    voteBuildingVendors = (vendorsResult.data || []).filter(
-        (v) => !v.building_id || String(v.building_id) === String(buildingId)
-    );
+    const vendorsResult = await apiFetch(`/api/admin/vendors?active=1&building_id=${buildingId}`);
+    voteBuildingVendors = vendorsResult.data || [];
     document.getElementById('input-vote-title').value = '';
     document.getElementById('input-vote-deadline').value = '';
     const catSelect = document.getElementById('input-vote-category');
@@ -1764,12 +1826,10 @@ async function renderBuildingDetail(buildingId) {
         apiFetch(`/api/buildings/${buildingId}/payments`),
         apiFetch('/api/expense-categories'),
         apiFetch(`/api/admin/votes?building_id=${buildingId}`),
-        apiFetch('/api/admin/vendors?active=1')
+        apiFetch(`/api/admin/vendors?active=1&building_id=${buildingId}`)
     ]);
 
-    const buildingVendors = (vendorsResult.data || []).filter(
-        (v) => !v.building_id || String(v.building_id) === String(buildingId)
-    );
+    const buildingVendors = vendorsResult.data || [];
 
     selectedBuildingName = building.name;
     pageTitle.innerText = building.name;
@@ -1844,6 +1904,51 @@ async function renderBuildingDetail(buildingId) {
         return `<option value="${v.id}" data-cost="${v.cost_amount ?? ''}">${escapeHtml(v.name)} · ${escapeHtml(v.category)}${cost ? ` (${escapeHtml(cost)})` : ''}</option>`;
     }).join('');
 
+    const buildingVendorGroups = {};
+    VENDOR_CATEGORIES.forEach((c) => { buildingVendorGroups[c] = []; });
+    buildingVendors.forEach((v) => {
+        if (!buildingVendorGroups[v.category]) buildingVendorGroups[v.category] = [];
+        buildingVendorGroups[v.category].push(v);
+    });
+    const buildingVendorsHtml = VENDOR_CATEGORIES
+        .filter((c) => (buildingVendorGroups[c] || []).length)
+        .map((category) => {
+            const meta = vendorCategoryMeta(category);
+            const list = buildingVendorGroups[category];
+            return `
+                <section class="vendor-category-block" style="margin-bottom:14px;">
+                    <div class="vendor-category-heading">
+                        <span class="vendor-icon" style="width:28px;height:28px;font-size:14px;">${meta.icon}</span>
+                        <h3>${escapeHtml(category)}</h3>
+                        <span class="count">${list.length}</span>
+                    </div>
+                    <div class="vendor-grid">
+                        ${list.map((v) => {
+                            const phoneHref = v.phone ? `tel:${encodeURIComponent(String(v.phone).replace(/\s+/g, ''))}` : '';
+                            const mailHref = v.email ? `mailto:${encodeURIComponent(v.email)}` : '';
+                            return `
+                                <article class="vendor-card">
+                                    <div class="vendor-card-top">
+                                        <div class="vendor-icon">${meta.icon}</div>
+                                        <div class="vendor-card-title">
+                                            <strong>${escapeHtml(v.name)}</strong>
+                                            <div class="muted">${escapeHtml(v.contact_person || 'No contact person')}</div>
+                                        </div>
+                                    </div>
+                                    <div class="vendor-card-meta">
+                                        ${formatVendorCost(v) ? `<span class="badge badge-green">${escapeHtml(formatVendorCost(v))}</span>` : '<span class="badge badge-grey">No cost</span>'}
+                                    </div>
+                                    <div class="vendor-card-contacts">
+                                        ${v.phone ? `<a href="${phoneHref}">📞 ${escapeHtml(v.phone)}</a>` : '<span style="color:var(--grey-400);">No phone</span>'}
+                                        ${v.email ? `<a href="${mailHref}">✉️ ${escapeHtml(v.email)}</a>` : ''}
+                                    </div>
+                                </article>`;
+                        }).join('')}
+                    </div>
+                </section>`;
+        })
+        .join('');
+
     let paymentRows = '';
     payments.forEach(p => {
         const badge = p.status === 'paid' ? 'badge-green' : p.status === 'partial' ? 'badge-amber' : 'badge-red';
@@ -1881,6 +1986,16 @@ async function renderBuildingDetail(buildingId) {
                 <p><strong>Storage units:</strong> ${building.total_storage_units ?? '—'}</p>
                 <p><strong>Shared facilities:</strong> ${escapeHtml(formatFacilities(building.shared_facilities))}</p>
                 <p style="grid-column:1 / -1;"><strong>Notes:</strong> ${escapeHtml(building.notes || '—')}</p>
+            </div>
+        </div>
+
+        <div class="card" style="margin-bottom:24px;">
+            <div class="card-header">
+                <span class="card-title">Vendors for this building (${buildingVendors.length})</span>
+                <button class="btn btn-ghost btn-sm" id="btn-goto-vendors-from-building">Manage Vendors</button>
+            </div>
+            <div class="card-body">
+                ${buildingVendorsHtml || '<p class="empty-state" style="padding:16px;">No vendors serve this building yet. Add vendors and assign this building (or All buildings).</p>'}
             </div>
         </div>
 
@@ -1944,6 +2059,13 @@ async function renderBuildingDetail(buildingId) {
 
     document.getElementById('btn-edit-building-detail')?.addEventListener('click', () => {
         openBuildingModal(building);
+    });
+
+    document.getElementById('btn-goto-vendors-from-building')?.addEventListener('click', () => {
+        currentView = 'admin-vendors';
+        document.querySelectorAll('.nav-item').forEach((el) => el.classList.remove('active'));
+        document.querySelector('.nav-item[data-view="admin-vendors"]')?.classList.add('active');
+        switchDashboardView('admin');
     });
 
     document.getElementById('btn-add-apartment')?.addEventListener('click', () => {
@@ -2413,7 +2535,7 @@ document.getElementById('btn-save-vendor')?.addEventListener('click', async () =
     const payload = {
         name: document.getElementById('input-vendor-name').value.trim(),
         category: document.getElementById('input-vendor-category').value,
-        building_id: document.getElementById('input-vendor-building').value || null,
+        building_ids: readVendorBuildingIds(),
         contact_person: document.getElementById('input-vendor-contact').value.trim() || null,
         phone: document.getElementById('input-vendor-phone').value.trim() || null,
         email: document.getElementById('input-vendor-email').value.trim() || null,
