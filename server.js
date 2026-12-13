@@ -751,13 +751,19 @@ app.get('/api/portal/community', verifyToken, async (req, res) => {
         const messages = await pool.query(
             `SELECT m.id, m.building_id, m.user_id, m.content, m.created_at,
                     m.message_type, m.proposal_title, m.proposal_category, m.vote_id,
+                    m.suggested_vendor_id,
                     u.username, u.full_name,
+                    sv.name AS suggested_vendor_name,
+                    sv.category AS suggested_vendor_category,
+                    sv.cost_amount AS suggested_vendor_cost_amount,
+                    sv.cost_unit AS suggested_vendor_cost_unit,
                     vv.status AS vote_status, vv.title AS vote_title, vv.deadline AS vote_deadline,
                     COALESCE(support.cnt, 0)::int AS support_count,
                     COALESCE(oppose.cnt, 0)::int AS oppose_count,
                     my.choice AS my_proposal_choice
              FROM messages m
              JOIN users u ON u.id = m.user_id
+             LEFT JOIN vendors sv ON sv.id = m.suggested_vendor_id
              LEFT JOIN vendor_votes vv ON vv.id = m.vote_id
              LEFT JOIN (
                 SELECT message_id, COUNT(*)::int AS cnt
@@ -854,9 +860,6 @@ app.post('/api/portal/community/proposals', verifyToken, async (req, res) => {
     if (deadlineRaw && Number.isNaN(deadline.getTime())) {
         return res.status(400).json({ error: 'Invalid deadline.' });
     }
-    if (vendorIds.length === 1) {
-        return res.status(400).json({ error: 'Pick at least two vendors to open a vote, or none for a Support / Oppose proposal.' });
-    }
 
     const client = await pool.connect();
     try {
@@ -868,6 +871,37 @@ app.post('/api/portal/community/proposals', verifyToken, async (req, res) => {
         }
 
         let voteId = null;
+        let suggestedVendorId = null;
+        let suggestedVendorLabel = null;
+
+        // One vendor => Support/Oppose on hiring that vendor (not a multi-choice vote)
+        if (vendorIds.length === 1) {
+            const vendorId = vendorIds[0];
+            const serves = await vendorServesBuilding(client, vendorId, buildingId);
+            if (!serves) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'That vendor is not available for this building.' });
+            }
+            const vendor = await client.query(
+                `SELECT id, name, cost_amount, cost_unit, category
+                 FROM vendors WHERE id = $1 AND is_active = TRUE`,
+                [vendorId]
+            );
+            if (!vendor.rows.length) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Vendor not found.' });
+            }
+            if (category && vendor.rows[0].category !== category) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: `Vendor ${vendor.rows[0].name} is not in category ${category}.` });
+            }
+            suggestedVendorId = vendor.rows[0].id;
+            const costBit = vendor.rows[0].cost_amount != null
+                ? ` (€${Number(vendor.rows[0].cost_amount).toFixed(2)}${vendor.rows[0].cost_unit ? ` ${vendor.rows[0].cost_unit}` : ''})`
+                : '';
+            suggestedVendorLabel = `${vendor.rows[0].name}${costBit}`;
+        }
+
         if (vendorIds.length >= 2) {
             const voteInsert = await client.query(
                 `INSERT INTO vendor_votes (building_id, title, category, deadline, created_by)
@@ -918,20 +952,23 @@ app.post('/api/portal/community/proposals', verifyToken, async (req, res) => {
         const messageBody = content
             || (vendorIds.length >= 2
                 ? `Proposal to choose a ${category || 'service'} vendor.`
-                : `Proposal: ${title}`);
+                : suggestedVendorLabel
+                    ? `Proposal to hire ${suggestedVendorLabel}.`
+                    : `Proposal: ${title}`);
 
         const msg = await client.query(
             `INSERT INTO messages (
-                building_id, user_id, content, message_type, proposal_title, proposal_category, vote_id
-             ) VALUES ($1,$2,$3,'proposal',$4,$5,$6)
+                building_id, user_id, content, message_type, proposal_title, proposal_category, vote_id, suggested_vendor_id
+             ) VALUES ($1,$2,$3,'proposal',$4,$5,$6,$7)
              RETURNING *`,
-            [buildingId, req.user.userId, messageBody, title, category, voteId]
+            [buildingId, req.user.userId, messageBody, title, category, voteId, suggestedVendorId]
         );
 
         await client.query('COMMIT');
         res.status(201).json({
             message: msg.rows[0],
             vote_id: voteId,
+            suggested_vendor_id: suggestedVendorId,
             voting: voteId ? 'vendor' : 'support_oppose'
         });
     } catch (err) {

@@ -1354,7 +1354,16 @@ function renderCommunityProposalCard(msg) {
     } else {
         const supportSelected = msg.my_proposal_choice === 'support';
         const opposeSelected = msg.my_proposal_choice === 'oppose';
+        const suggested = msg.suggested_vendor_name
+            ? `<div style="margin-top:8px;font-size:13px;color:var(--grey-600);">
+                    Suggested vendor: <strong>${escapeHtml(msg.suggested_vendor_name)}</strong>
+                    ${msg.suggested_vendor_cost_amount != null
+                        ? `<span style="color:var(--grey-400);"> · €${Number(msg.suggested_vendor_cost_amount).toFixed(2)}${msg.suggested_vendor_cost_unit ? ` ${escapeHtml(msg.suggested_vendor_cost_unit)}` : ''}</span>`
+                        : ''}
+               </div>`
+            : '';
         votingHtml = `
+            ${suggested}
             <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
                 <button type="button" class="btn ${supportSelected ? 'btn-primary' : 'btn-ghost'} btn-sm btn-proposal-choice" data-proposal-id="${msg.id}" data-choice="support">
                     Support (${msg.support_count || 0})
@@ -1462,7 +1471,7 @@ async function renderCommunity(buildingId) {
                     </div>
                     <div class="form-group" id="proposal-vendors-wrap" style="display:none;">
                         <label>Vendor options for the vote</label>
-                        <p style="font-size:12px;color:var(--grey-400);margin:0 0 8px;">Check at least two vendors to open a live vote. Leave empty for Support / Oppose only.</p>
+                        <p style="font-size:12px;color:var(--grey-400);margin:0 0 8px;">Pick one vendor to vote Support/Oppose on hiring them, or pick two or more to choose between vendors. Leave empty for a general Support/Oppose proposal.</p>
                         <div id="proposal-vendors" class="vendor-buildings-grid" style="border:1.5px solid var(--grey-200);border-radius:8px;padding:10px;"></div>
                     </div>
                     <button class="btn btn-primary btn-sm" id="btn-send-proposal">Post proposal</button>
@@ -1551,7 +1560,6 @@ async function renderCommunity(buildingId) {
             .map((box) => Number(box.value))
             .filter((id) => Number.isInteger(id));
         if (!title) return alert('Add a short title for the change you want.');
-        if (vendor_ids.length === 1) return alert('Select at least two vendors for a vote, or none for Support / Oppose.');
         try {
             await apiFetch('/api/portal/community/proposals', {
                 method: 'POST',

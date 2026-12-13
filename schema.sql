@@ -128,6 +128,7 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS message_type VARCHAR(20) NOT NULL 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS proposal_title VARCHAR(200);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS proposal_category VARCHAR(50);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS vote_id INTEGER;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS suggested_vendor_id INTEGER;
 
 DO $$
 BEGIN
@@ -187,6 +188,17 @@ ALTER TABLE vendors ADD COLUMN IF NOT EXISTS cost_notes TEXT;
 CREATE INDEX IF NOT EXISTS vendors_category_idx ON vendors (category);
 CREATE INDEX IF NOT EXISTS vendors_building_id_idx ON vendors (building_id);
 CREATE INDEX IF NOT EXISTS vendors_is_active_idx ON vendors (is_active);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'messages_suggested_vendor_id_fkey'
+    ) THEN
+        ALTER TABLE messages
+            ADD CONSTRAINT messages_suggested_vendor_id_fkey
+            FOREIGN KEY (suggested_vendor_id) REFERENCES vendors(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 -- Many-to-many: empty set means "all buildings" (same as legacy vendors.building_id IS NULL)
 CREATE TABLE IF NOT EXISTS vendor_buildings (
