@@ -910,6 +910,46 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-facility-align"></script>
+<!-- Admin Edit User Modal -->
+<div class="modal-overlay" id="modal-edit-user">
+    <div class="modal" style="max-width:520px;">
+        <div class="modal-header">
+            <h3>Edit User</h3>
+            <button class="modal-close" data-close="modal-edit-user">×</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group">
+                <label for="input-edit-user-fullname">Username *</label>
+                <input type="text" id="input-edit-user-username" placeholder="username">
+            </div>
+            <div class="form-group">
+                <label for="input-edit-user-fullname">Full name</label>
+                <input type="text" id="input-edit-user-fullname" placeholder="e.g. Athanasia Hadji">
+            </div>
+            <div class="form-group">
+                <label for="input-edit-user-email">Email</label>
+                <input type="email" id="input-edit-user-email" placeholder="owner@example.com">
+            </div>
+            <div class="form-group">
+                <label for="input-edit-user-phone">Phone</label>
+                <input type="text" id="input-edit-user-phone" placeholder="e.g. +357 99 123456">
+            </div>
+            <div class="form-group">
+                <label for="input-edit-user-role">Role *</label>
+                <select id="input-edit-user-role">
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                </select>
+            </div>
+            <p style="font-size:12px;color:var(--grey-400);margin:0;">Passwords are never shown here. Use Reset Password to set a new one.</p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-edit-user">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-edit-user">Save Changes</button>
+        </div>
+    </div>
+</div>
+
+<script src="app.js?v=20261213-user-edit-delete"></script>
 </body>
 </html>

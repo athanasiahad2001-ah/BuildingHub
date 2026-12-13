@@ -260,7 +260,7 @@ app.post('/api/reset-password', authLimiter, async (req, res) => {
 app.get('/api/admin/users', verifyToken, authorizeRoles('admin'), async (req, res) => {
     try {
         const result = await pool.query(
-            `SELECT u.id, u.username, u.email, u.role, u.created_at,
+            `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.role, u.created_at,
                     a.unit_label, b.name AS building_name
              FROM users u
              LEFT JOIN apartments a ON a.owner_user_id = u.id
@@ -271,6 +271,147 @@ app.get('/api/admin/users', verifyToken, authorizeRoles('admin'), async (req, re
     } catch (err) {
         console.error('List users error:', err.message);
         res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/admin/users/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const userId = Number(req.params.id);
+    const username = req.body.username ? String(req.body.username).trim() : '';
+    const fullName = req.body.full_name ? String(req.body.full_name).trim() : null;
+    const phone = req.body.phone ? String(req.body.phone).trim() : null;
+    const role = req.body.role ? String(req.body.role).trim().toLowerCase() : 'user';
+    const email = req.body.email ? String(req.body.email).trim().toLowerCase() : null;
+
+    if (!userId || Number.isNaN(userId)) {
+        return res.status(400).json({ error: 'Valid user id is required.' });
+    }
+    if (!username) {
+        return res.status(400).json({ error: 'Username is required.' });
+    }
+    if (!['user', 'admin'].includes(role)) {
+        return res.status(400).json({ error: 'Role must be user or admin.' });
+    }
+    if (email && !isValidEmail(email)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+
+    try {
+        const existing = await pool.query(
+            'SELECT id, username, role FROM users WHERE id = $1',
+            [userId]
+        );
+        if (existing.rows.length === 0) {
+            return res.status(404).json({ error: 'User not found.' });
+        }
+
+        if (existing.rows[0].role === 'admin' && role !== 'admin') {
+            const adminCount = await pool.query(
+                `SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin'`
+            );
+            if (adminCount.rows[0].count <= 1) {
+                return res.status(400).json({ error: 'Cannot demote the last admin.' });
+            }
+        }
+
+        const usernameClash = await pool.query(
+            `SELECT id FROM users
+             WHERE LOWER(TRIM(username)) = LOWER($1) AND id <> $2`,
+            [username, userId]
+        );
+        if (usernameClash.rows.length > 0) {
+            return res.status(400).json({ error: 'Username is already taken.' });
+        }
+
+        if (email) {
+            const emailClash = await pool.query(
+                `SELECT id FROM users
+                 WHERE email IS NOT NULL AND LOWER(email) = $1 AND id <> $2`,
+                [email, userId]
+            );
+            if (emailClash.rows.length > 0) {
+                return res.status(400).json({ error: 'Email is already used by another account.' });
+            }
+        }
+
+        const result = await pool.query(
+            `UPDATE users
+             SET username = $1,
+                 full_name = $2,
+                 email = $3,
+                 phone = $4,
+                 role = $5
+             WHERE id = $6
+             RETURNING id, username, full_name, email, phone, role, created_at`,
+            [username, fullName, email, phone, role, userId]
+        );
+
+        res.json(result.rows[0]);
+    } catch (err) {
+        console.error('Admin update user error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.delete('/api/admin/users/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const userId = Number(req.params.id);
+    if (!userId || Number.isNaN(userId)) {
+        return res.status(400).json({ error: 'Valid user id is required.' });
+    }
+    if (userId === Number(req.user.userId)) {
+        return res.status(400).json({ error: 'You cannot delete your own account.' });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        const existing = await client.query(
+            'SELECT id, username, role FROM users WHERE id = $1 FOR UPDATE',
+            [userId]
+        );
+        if (existing.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'User not found.' });
+        }
+
+        if (existing.rows[0].role === 'admin') {
+            const adminCount = await client.query(
+                `SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin'`
+            );
+            if (adminCount.rows[0].count <= 1) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Cannot delete the last admin.' });
+            }
+        }
+
+        // Keep financial history; clear attribution links that would block delete
+        await client.query('UPDATE expenses SET created_by = NULL WHERE created_by = $1', [userId]);
+        await client.query('UPDATE payments SET recorded_by = NULL WHERE recorded_by = $1', [userId]);
+        // Apartments already ON DELETE SET NULL; clear explicitly for clarity
+        await client.query('UPDATE apartments SET owner_user_id = NULL WHERE owner_user_id = $1', [userId]);
+        // Messages require a user; remove this user's posts
+        await client.query('DELETE FROM messages WHERE user_id = $1', [userId]);
+        // password_reset_tokens cascade, but clear explicitly too
+        await client.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [userId]);
+
+        await client.query('DELETE FROM users WHERE id = $1', [userId]);
+        await client.query('COMMIT');
+
+        res.json({
+            message: `Deleted user ${existing.rows[0].username}.`,
+            effects: [
+                'Apartment ownership was unassigned',
+                'Community messages by this user were removed',
+                'Expense/payment records were kept with creator/recorder cleared',
+                'Password reset tokens were removed'
+            ]
+        });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('Admin delete user error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    } finally {
+        client.release();
     }
 });
 

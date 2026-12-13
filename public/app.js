@@ -8,6 +8,7 @@ let assignApartmentId = null;
 let assignApartmentLabel = null;
 let editingApartmentId = null;
 let editingBuildingId = null;
+let editingUserId = null;
 let resetUserId = null;
 let emailUserId = null;
 let pendingResetToken = null;
@@ -444,15 +445,24 @@ async function renderAdminUsers() {
     topbarActions.innerHTML = '';
     showLoading();
     const users = await apiFetch('/api/admin/users');
+    const currentUserId = String(decodeJwtPayload(getToken() || '').userId || '');
     const rows = users.map((u) => `
         <tr>
-            <td>${escapeHtml(u.username)}</td>
-            <td>${u.email ? escapeHtml(u.email) : '<span class="badge badge-amber">No email</span>'}</td>
+            <td>
+                <strong>${escapeHtml(u.username)}</strong>
+                ${u.full_name ? `<div style="font-size:11px;color:var(--grey-400);">${escapeHtml(u.full_name)}</div>` : ''}
+            </td>
+            <td>
+                ${u.email ? escapeHtml(u.email) : '<span class="badge badge-amber">No email</span>'}
+                ${u.phone ? `<div style="font-size:11px;color:var(--grey-400);">${escapeHtml(u.phone)}</div>` : ''}
+            </td>
             <td><span class="badge badge-grey">${escapeHtml(u.role)}</span></td>
             <td>${escapeHtml(u.building_name || '—')} ${u.unit_label ? '(' + escapeHtml(u.unit_label) + ')' : ''}</td>
             <td class="action-cell">
+                <button class="btn btn-primary btn-sm btn-edit-user" data-id="${u.id}">Edit</button>
                 <button class="btn btn-ghost btn-sm btn-set-email" data-id="${u.id}" data-username="${escapeHtml(u.username)}" data-email="${escapeHtml(u.email || '')}">Email</button>
-                <button class="btn btn-primary btn-sm btn-reset-pw" data-id="${u.id}" data-username="${escapeHtml(u.username)}">Reset Password</button>
+                <button class="btn btn-ghost btn-sm btn-reset-pw" data-id="${u.id}" data-username="${escapeHtml(u.username)}">Reset Password</button>
+                <button class="btn btn-danger btn-sm btn-delete-user" data-id="${u.id}" data-username="${escapeHtml(u.username)}" ${String(u.id) === currentUserId ? 'disabled title="You cannot delete yourself"' : ''}>Delete</button>
             </td>
         </tr>`).join('');
 
@@ -464,7 +474,7 @@ async function renderAdminUsers() {
                     <thead>
                         <tr>
                             <th>Username</th>
-                            <th>Email</th>
+                            <th>Email / Phone</th>
                             <th>Role</th>
                             <th>Apartment</th>
                             <th>Actions</th>
@@ -476,6 +486,20 @@ async function renderAdminUsers() {
                 </table>
             </div>
         </div>`;
+
+    document.querySelectorAll('.btn-edit-user').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const user = users.find((item) => String(item.id) === String(btn.dataset.id));
+            if (!user) return;
+            editingUserId = user.id;
+            document.getElementById('input-edit-user-username').value = user.username || '';
+            document.getElementById('input-edit-user-fullname').value = user.full_name || '';
+            document.getElementById('input-edit-user-email').value = user.email || '';
+            document.getElementById('input-edit-user-phone').value = user.phone || '';
+            document.getElementById('input-edit-user-role').value = user.role || 'user';
+            openModal('modal-edit-user');
+        });
+    });
 
     document.querySelectorAll('.btn-reset-pw').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -492,6 +516,30 @@ async function renderAdminUsers() {
             document.getElementById('email-user-label').innerText = btn.dataset.username;
             document.getElementById('input-admin-user-email').value = btn.dataset.email || '';
             openModal('modal-edit-user-email');
+        });
+    });
+
+    document.querySelectorAll('.btn-delete-user').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            if (btn.disabled) return;
+            const username = btn.dataset.username;
+            const confirmed = confirm(
+                `Delete user "${username}"?\n\n` +
+                `This will:\n` +
+                `• Unassign any apartments they own\n` +
+                `• Remove their community messages\n` +
+                `• Keep expense/payment history (creator/recorder cleared)\n` +
+                `• Remove password reset tokens\n\n` +
+                `Passwords are never shown. This cannot be undone.`
+            );
+            if (!confirmed) return;
+            try {
+                const result = await apiFetch(`/api/admin/users/${btn.dataset.id}`, { method: 'DELETE' });
+                alert(result.message || 'User deleted.');
+                renderAdminUsers();
+            } catch (err) {
+                alert(err.message);
+            }
         });
     });
 }
@@ -1478,6 +1526,33 @@ document.getElementById('btn-save-user-email')?.addEventListener('click', async 
             body: JSON.stringify({ email: email || null })
         });
         closeModal('modal-edit-user-email');
+        renderAdminUsers();
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-save-edit-user')?.addEventListener('click', async () => {
+    if (!editingUserId) return;
+    const username = document.getElementById('input-edit-user-username').value.trim();
+    const full_name = document.getElementById('input-edit-user-fullname').value.trim();
+    const email = document.getElementById('input-edit-user-email').value.trim();
+    const phone = document.getElementById('input-edit-user-phone').value.trim();
+    const role = document.getElementById('input-edit-user-role').value;
+    if (!username) return alert('Username is required.');
+    try {
+        await apiFetch(`/api/admin/users/${editingUserId}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+                username,
+                full_name: full_name || null,
+                email: email || null,
+                phone: phone || null,
+                role
+            })
+        });
+        closeModal('modal-edit-user');
+        editingUserId = null;
         renderAdminUsers();
     } catch (err) {
         alert(err.message);
