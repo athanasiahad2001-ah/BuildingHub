@@ -343,14 +343,31 @@ async function renderOwnerHome() {
     pageTitle.innerText = 'Home Dashboard';
     topbarActions.innerHTML = '';
     const data = await apiFetch('/api/portal/home');
+    const apartments = Array.isArray(data.apartments) ? data.apartments : [];
+    const payments = Array.isArray(data.paymentsThisMonth) ? data.paymentsThisMonth : [];
 
     const statusBadge = data.paidThisMonth
         ? `<span class="badge badge-green">✅ Paid</span>`
         : `<span class="badge badge-red">⚠️ Unpaid</span>`;
 
     const statusNotice = data.paidThisMonth
-        ? `<p style="color:var(--grey-600);font-size:14px;margin-top:10px;">Your building expenses for this month are settled.</p>`
-        : `<p style="color:var(--red);font-weight:600;font-size:14px;margin-top:10px;">Outstanding balance: ${data.expensesAmount}</p>`;
+        ? `<p style="color:var(--grey-600);font-size:14px;margin-top:10px;">All of your units are settled for this month.</p>`
+        : `<p style="color:var(--red);font-weight:600;font-size:14px;margin-top:10px;">Outstanding across units: ${data.expensesAmount}</p>`;
+
+    const aptSummary = apartments.length
+        ? apartments.map((apt) => `<div style="font-size:13px;margin:4px 0;">${escapeHtml(apt.building_name)} · <strong>${escapeHtml(apt.unit_label)}</strong></div>`).join('')
+        : `<p style="color:var(--grey-400);font-size:13px;margin:0;">No apartment assigned yet.</p>`;
+
+    const paymentRows = payments.length
+        ? payments.map((p) => {
+            const badge = p.status === 'paid' ? 'badge-green' : p.status === 'partial' ? 'badge-amber' : 'badge-red';
+            return `<tr>
+                <td>${escapeHtml(p.building_name)} · ${escapeHtml(p.unit_label)}</td>
+                <td>€${Number(p.amount_due).toFixed(2)}</td>
+                <td><span class="badge ${badge}">${escapeHtml(p.status)}</span></td>
+            </tr>`;
+        }).join('')
+        : `<tr><td colspan="3" style="text-align:center;color:var(--grey-400);">No payments this month</td></tr>`;
 
     let newsHtml = '';
     (data.news || []).forEach(item => {
@@ -380,11 +397,11 @@ async function renderOwnerHome() {
                 <div class="stat-icon ${data.paidThisMonth ? 'green' : 'red'}">${data.paidThisMonth ? '✅' : '⌛'}</div>
                 <div class="stat-info">
                     <div class="stat-value" style="font-size:16px;">${data.paidThisMonth ? 'Cleared' : data.expensesAmount}</div>
-                    <div class="stat-label">${data.buildingName || 'Your building'}</div>
+                    <div class="stat-label">${apartments.length || 0} unit(s)</div>
                 </div>
             </div>
         </div>
-        <div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;">
+        <div style="display:grid;grid-template-columns:2fr 1fr;gap:24px;margin-bottom:24px;">
             <div class="card">
                 <div class="card-header"><span class="card-title">Latest Building Updates</span></div>
                 <div class="card-body">${newsHtml}</div>
@@ -392,6 +409,21 @@ async function renderOwnerHome() {
             <div class="card">
                 <div class="card-header"><span class="card-title">Payment Status</span></div>
                 <div class="card-body" style="text-align:center;">${statusBadge}${statusNotice}</div>
+            </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;">
+            <div class="card">
+                <div class="card-header"><span class="card-title">Your apartments</span></div>
+                <div class="card-body">${aptSummary}</div>
+            </div>
+            <div class="card">
+                <div class="card-header"><span class="card-title">This month by unit</span></div>
+                <div class="card-body table-wrap">
+                    <table>
+                        <thead><tr><th>Unit</th><th>Due</th><th>Status</th></tr></thead>
+                        <tbody>${paymentRows}</tbody>
+                    </table>
+                </div>
             </div>
         </div>`;
 }
@@ -401,22 +433,35 @@ async function renderOwnerPersonal() {
     topbarActions.innerHTML = '';
     const result = await apiFetch('/api/portal/personal');
     const d = result.data;
+    const apartments = Array.isArray(d.apartments) ? d.apartments : [];
+    const outdoorMap = { none: 'None', balcony: 'Balcony', terrace: 'Terrace' };
+    const roofMap = { none: 'None', shared: 'Shared', private: 'Private' };
+
+    const apartmentCards = apartments.length
+        ? apartments.map((apt) => `
+            <div class="card" style="margin-bottom:16px;">
+                <div class="card-header"><span class="card-title">${escapeHtml(apt.building)} · ${escapeHtml(apt.unit)}</span></div>
+                <div class="card-body" style="display:flex;flex-direction:column;gap:8px;">
+                    <p><strong>Address:</strong> ${escapeHtml(apt.address || 'N/A')}</p>
+                    <p><strong>Size:</strong> ${escapeHtml(apt.size)}</p>
+                    <p><strong>Floor:</strong> ${escapeHtml(apt.floor || '—')}</p>
+                    <p><strong>Bedrooms / Bathrooms:</strong> ${apt.bedrooms ?? '—'} / ${apt.bathrooms ?? '—'}</p>
+                    <p><strong>Balcony / Terrace:</strong> ${escapeHtml(outdoorMap[apt.outdoor_space] || '—')}</p>
+                    <p><strong>Parking:</strong> ${escapeHtml(apt.parking_space || '—')}</p>
+                    <p><strong>Storage:</strong> ${escapeHtml(apt.storage_unit || '—')}</p>
+                    <p><strong>Roof access:</strong> ${escapeHtml(roofMap[apt.roof_access] || '—')}</p>
+                    <p><strong>Notes:</strong> ${escapeHtml(apt.notes || '—')}</p>
+                </div>
+            </div>`).join('')
+        : `<p class="empty-state">No apartment assigned yet.</p>`;
+
     pageContent.innerHTML = `
-        <div class="card" style="max-width:600px;">
+        <div class="card" style="max-width:700px;margin-bottom:16px;">
             <div class="card-header"><span class="card-title">Your Profile</span></div>
             <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
                 <p><strong>Username:</strong> ${escapeHtml(d.username)}</p>
-                <p><strong>Building:</strong> ${escapeHtml(d.building)}</p>
-                <p><strong>Unit:</strong> ${escapeHtml(d.unit)}</p>
-                <p><strong>Size:</strong> ${escapeHtml(d.size)}</p>
-                <p><strong>Floor:</strong> ${escapeHtml(d.floor || '—')}</p>
-                <p><strong>Bedrooms / Bathrooms:</strong> ${d.bedrooms ?? '—'} / ${d.bathrooms ?? '—'}</p>
-                <p><strong>Balcony / Terrace:</strong> ${escapeHtml(({ none: 'None', balcony: 'Balcony', terrace: 'Terrace' }[d.outdoor_space] || '—'))}</p>
-                <p><strong>Parking:</strong> ${escapeHtml(d.parking_space || '—')}</p>
-                <p><strong>Storage:</strong> ${escapeHtml(d.storage_unit || '—')}</p>
-                <p><strong>Roof access:</strong> ${escapeHtml(({ none: 'None', shared: 'Shared', private: 'Private' }[d.roof_access] || '—'))}</p>
-                <p><strong>Notes:</strong> ${escapeHtml(d.notes || '—')}</p>
-                <p><strong>Address:</strong> ${escapeHtml(d.address || 'N/A')}</p>
+                <p><strong>Full name:</strong> ${escapeHtml(d.full_name || '—')}</p>
+                <p><strong>Phone:</strong> ${escapeHtml(d.phone || '—')}</p>
                 <p><strong>Role:</strong> <span class="badge badge-grey">${escapeHtml(d.role)}</span></p>
                 <div class="form-group" style="margin-top:8px;">
                     <label for="profile-email">Email (for password resets)</label>
@@ -424,7 +469,9 @@ async function renderOwnerPersonal() {
                 </div>
                 <button class="btn btn-primary btn-sm" id="btn-save-profile-email" style="align-self:flex-start;">Save Email</button>
             </div>
-        </div>`;
+        </div>
+        <h3 style="margin:0 0 12px;font-size:16px;color:var(--navy);">Your apartments (${apartments.length})</h3>
+        ${apartmentCards}`;
 
     document.getElementById('btn-save-profile-email')?.addEventListener('click', async () => {
         const email = document.getElementById('profile-email').value.trim();
@@ -438,6 +485,106 @@ async function renderOwnerPersonal() {
             alert(err.message);
         }
     });
+}
+
+let assignOwnerUsersCache = null;
+
+function formatAssignOwnerOption(user) {
+    const name = (user.full_name || '').trim();
+    const email = (user.email || '').trim();
+    const role = user.role === 'admin' ? ' · admin' : '';
+    const primary = name ? `${name} (${user.username})` : user.username;
+    return email ? `${primary} — ${email}${role}` : `${primary}${role}`;
+}
+
+async function loadAssignOwnerUsers() {
+    if (Array.isArray(assignOwnerUsersCache)) return assignOwnerUsersCache;
+    const users = await apiFetch('/api/admin/users');
+    // Prefer residents; still include admins so management accounts can be assigned if needed
+    assignOwnerUsersCache = [...users].sort((a, b) => {
+        if (a.role !== b.role) return a.role === 'user' ? -1 : 1;
+        return String(a.username).localeCompare(String(b.username));
+    });
+    return assignOwnerUsersCache;
+}
+
+function filterAssignOwnerOptions() {
+    const select = document.getElementById('select-owner-user');
+    const search = (document.getElementById('input-owner-search')?.value || '').trim().toLowerCase();
+    if (!select) return;
+    [...select.options].forEach((opt) => {
+        if (!opt.value) {
+            opt.hidden = Boolean(search);
+            return;
+        }
+        const hay = `${opt.textContent || ''} ${opt.dataset.search || ''}`.toLowerCase();
+        opt.hidden = Boolean(search) && !hay.includes(search);
+    });
+}
+
+async function fillAssignOwnerSelect(currentUsername = '') {
+    const select = document.getElementById('select-owner-user');
+    const searchInput = document.getElementById('input-owner-search');
+    if (!select) return;
+    if (searchInput) searchInput.value = '';
+    select.innerHTML = `<option value="">Loading users…</option>`;
+    try {
+        const users = await loadAssignOwnerUsers();
+        if (!users.length) {
+            select.innerHTML = `<option value="">No registered users found</option>`;
+            return;
+        }
+        select.innerHTML = `<option value="">— Select a user —</option>` + users.map((u) => {
+            const label = formatAssignOwnerOption(u);
+            const searchBits = [u.username, u.full_name, u.email, u.role].filter(Boolean).join(' ');
+            const selected = currentUsername && String(u.username).toLowerCase() === String(currentUsername).toLowerCase()
+                ? ' selected'
+                : '';
+            return `<option value="${escapeHtml(u.username)}" data-user-id="${u.id}" data-search="${escapeHtml(searchBits)}"${selected}>${escapeHtml(label)}</option>`;
+        }).join('');
+        filterAssignOwnerOptions();
+    } catch (err) {
+        select.innerHTML = `<option value="">${escapeHtml(err.message)}</option>`;
+    }
+}
+
+async function fillEditUserApartments(user) {
+    const wrap = document.getElementById('edit-user-apartments');
+    if (!wrap) return;
+    wrap.innerHTML = `<div class="loading"><div class="spinner"></div> Loading apartments...</div>`;
+    try {
+        const apartments = await apiFetch('/api/admin/apartments');
+        const assigned = new Set((user.apartments || []).map((apt) => String(apt.id)));
+        if (!apartments.length) {
+            wrap.innerHTML = `<p style="font-size:13px;color:var(--grey-400);margin:0;">No apartments exist yet.</p>`;
+            return;
+        }
+        wrap.innerHTML = apartments.map((apt) => {
+            const ownedByOther = Boolean(apt.owner_username) && !assigned.has(String(apt.id));
+            const ownerNote = apt.owner_username
+                ? (assigned.has(String(apt.id)) ? ' (currently assigned)' : ` (now: ${escapeHtml(apt.owner_username)})`)
+                : ' (unassigned)';
+            return `
+                <label style="display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;font-weight:400;cursor:pointer;">
+                    <input type="checkbox" value="${apt.id}" data-user-apartment="${apt.id}" ${assigned.has(String(apt.id)) ? 'checked' : ''}>
+                    <span>
+                        <strong>${escapeHtml(apt.building_name)}</strong> · ${escapeHtml(apt.unit_label)}
+                        <span style="color:var(--grey-400);font-size:12px;">${ownerNote}</span>
+                        ${ownedByOther ? '<div style="font-size:11px;color:var(--amber-dark);">Selecting this will move it to this user.</div>' : ''}
+                    </span>
+                </label>`;
+        }).join('');
+    } catch (err) {
+        wrap.innerHTML = `<p style="color:#991b1b;font-size:13px;margin:0;">${escapeHtml(err.message)}</p>`;
+    }
+}
+
+function formatUserApartments(apartments) {
+    const list = Array.isArray(apartments) ? apartments : [];
+    if (!list.length) return '<span class="badge badge-amber">No apartment</span>';
+    return list
+        .map((apt) => `<div style="font-size:12px;margin:2px 0;">${escapeHtml(apt.building_name || '—')} · <strong>${escapeHtml(apt.unit_label || '—')}</strong></div>`)
+        .join('');
 }
 
 async function renderAdminUsers() {
@@ -457,7 +604,7 @@ async function renderAdminUsers() {
                 ${u.phone ? `<div style="font-size:11px;color:var(--grey-400);">${escapeHtml(u.phone)}</div>` : ''}
             </td>
             <td><span class="badge badge-grey">${escapeHtml(u.role)}</span></td>
-            <td>${escapeHtml(u.building_name || '—')} ${u.unit_label ? '(' + escapeHtml(u.unit_label) + ')' : ''}</td>
+            <td>${formatUserApartments(u.apartments)}</td>
             <td class="action-cell">
                 <button class="btn btn-primary btn-sm btn-edit-user" data-id="${u.id}">Edit</button>
                 <button class="btn btn-ghost btn-sm btn-set-email" data-id="${u.id}" data-username="${escapeHtml(u.username)}" data-email="${escapeHtml(u.email || '')}">Email</button>
@@ -488,7 +635,7 @@ async function renderAdminUsers() {
         </div>`;
 
     document.querySelectorAll('.btn-edit-user').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
             const user = users.find((item) => String(item.id) === String(btn.dataset.id));
             if (!user) return;
             editingUserId = user.id;
@@ -497,6 +644,7 @@ async function renderAdminUsers() {
             document.getElementById('input-edit-user-email').value = user.email || '';
             document.getElementById('input-edit-user-phone').value = user.phone || '';
             document.getElementById('input-edit-user-role').value = user.role || 'user';
+            await fillEditUserApartments(user);
             openModal('modal-edit-user');
         });
     });
@@ -535,6 +683,7 @@ async function renderAdminUsers() {
             if (!confirmed) return;
             try {
                 const result = await apiFetch(`/api/admin/users/${btn.dataset.id}`, { method: 'DELETE' });
+                assignOwnerUsersCache = null;
                 alert(result.message || 'User deleted.');
                 renderAdminUsers();
             } catch (err) {
@@ -574,10 +723,19 @@ async function loadExpenseList() {
     let listHtml = '';
     if (result.data?.length) {
         result.data.forEach(row => {
+            const unitLabel = row.building_name && row.unit_label
+                ? `${row.building_name} · ${row.unit_label}`
+                : (row.unit_label || '');
             listHtml += `
-                <div style="display:flex;justify-content:space-between;padding:12px;border-bottom:1px solid var(--grey-100);">
-                    <span style="font-size:14px;">${row.item}</span>
-                    <strong>${row.amount}</strong>
+                <div style="display:flex;justify-content:space-between;gap:12px;padding:12px;border-bottom:1px solid var(--grey-100);">
+                    <div>
+                        <div style="font-size:14px;">${escapeHtml(row.item)}</div>
+                        ${unitLabel ? `<div style="font-size:12px;color:var(--grey-400);">${escapeHtml(unitLabel)}</div>` : ''}
+                    </div>
+                    <div style="text-align:right;">
+                        <strong>${escapeHtml(row.amount)}</strong>
+                        ${row.status ? `<div><span class="badge ${row.status === 'paid' ? 'badge-green' : row.status === 'partial' ? 'badge-amber' : 'badge-red'}">${escapeHtml(row.status)}</span></div>` : ''}
+                    </div>
                 </div>`;
         });
     } else {
@@ -891,7 +1049,7 @@ async function loadAdminHomeList(listType) {
                             <td><strong>${escapeHtml(u.username)}</strong></td>
                             <td>${u.email ? escapeHtml(u.email) : '<span class="badge badge-amber">No email</span>'}</td>
                             <td><span class="badge badge-grey">${escapeHtml(u.role)}</span></td>
-                            <td>${escapeHtml(u.building_name || '—')}${u.unit_label ? ` (${escapeHtml(u.unit_label)})` : ''}</td>
+                            <td>${formatUserApartments(u.apartments)}</td>
                         </tr>`).join('')}
                 </tbody>
             </table>`;
@@ -1112,7 +1270,8 @@ async function renderBuildingDetail(buildingId) {
             <td>${a.owner_username || '<span class="badge badge-amber">Unassigned</span>'}</td>
             <td class="action-cell">
                 <button class="btn btn-primary btn-sm btn-edit-apt" data-id="${a.id}">Edit</button>
-                <button class="btn btn-ghost btn-sm btn-assign" data-id="${a.id}" data-label="${escapeHtml(a.unit_label)}">Assign</button>
+                <button class="btn btn-ghost btn-sm btn-assign" data-id="${a.id}" data-label="${escapeHtml(a.unit_label)}" data-owner="${escapeHtml(a.owner_username || '')}">${a.owner_username ? 'Reassign' : 'Assign'}</button>
+                ${a.owner_username ? `<button class="btn btn-ghost btn-sm btn-unassign-apt" data-id="${a.id}">Unassign</button>` : ''}
                 <button class="btn btn-danger btn-sm btn-delete-apt" data-id="${a.id}">Delete</button>
             </td>
         </tr>`;
@@ -1258,12 +1417,27 @@ async function renderBuildingDetail(buildingId) {
     });
 
     document.querySelectorAll('.btn-assign').forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
             assignApartmentId = btn.dataset.id;
             assignApartmentLabel = btn.dataset.label;
             document.getElementById('assign-apt-label').innerText = assignApartmentLabel;
-            document.getElementById('input-owner-username').value = '';
             openModal('modal-assign-owner');
+            await fillAssignOwnerSelect(btn.dataset.owner || '');
+        });
+    });
+
+    document.querySelectorAll('.btn-unassign-apt').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            if (!confirm('Unassign the current owner from this apartment?')) return;
+            try {
+                await apiFetch(`/api/apartments/${btn.dataset.id}/assign-owner`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ unassign: true })
+                });
+                renderBuildingDetail(buildingId);
+            } catch (err) {
+                alert(err.message);
+            }
         });
     });
 
@@ -1486,13 +1660,33 @@ document.getElementById('btn-save-apartment')?.addEventListener('click', async (
     }
 });
 
+document.getElementById('input-owner-search')?.addEventListener('input', filterAssignOwnerOptions);
+
 document.getElementById('btn-save-owner')?.addEventListener('click', async () => {
-    const username = document.getElementById('input-owner-username').value.trim();
-    if (!username) return alert('Username is required.');
+    const select = document.getElementById('select-owner-user');
+    const username = (select?.value || '').trim();
+    const userId = Number(select?.selectedOptions?.[0]?.dataset?.userId || 0) || null;
+    if (!username) return alert('Select a registered user.');
     try {
         await apiFetch(`/api/apartments/${assignApartmentId}/assign-owner`, {
             method: 'PUT',
-            body: JSON.stringify({ username })
+            body: JSON.stringify({ username, user_id: userId })
+        });
+        assignOwnerUsersCache = null;
+        closeModal('modal-assign-owner');
+        renderBuildingDetail(selectedBuildingId);
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-unassign-owner')?.addEventListener('click', async () => {
+    if (!assignApartmentId) return;
+    if (!confirm('Unassign the current owner from this apartment?')) return;
+    try {
+        await apiFetch(`/api/apartments/${assignApartmentId}/assign-owner`, {
+            method: 'PUT',
+            body: JSON.stringify({ unassign: true })
         });
         closeModal('modal-assign-owner');
         renderBuildingDetail(selectedBuildingId);
@@ -1539,6 +1733,9 @@ document.getElementById('btn-save-edit-user')?.addEventListener('click', async (
     const email = document.getElementById('input-edit-user-email').value.trim();
     const phone = document.getElementById('input-edit-user-phone').value.trim();
     const role = document.getElementById('input-edit-user-role').value;
+    const apartment_ids = [...document.querySelectorAll('#edit-user-apartments input[type="checkbox"]:checked')]
+        .map((box) => Number(box.value))
+        .filter((id) => Number.isInteger(id));
     if (!username) return alert('Username is required.');
     try {
         await apiFetch(`/api/admin/users/${editingUserId}`, {
@@ -1551,6 +1748,11 @@ document.getElementById('btn-save-edit-user')?.addEventListener('click', async (
                 role
             })
         });
+        await apiFetch(`/api/admin/users/${editingUserId}/apartments`, {
+            method: 'PUT',
+            body: JSON.stringify({ apartment_ids })
+        });
+        assignOwnerUsersCache = null;
         closeModal('modal-edit-user');
         editingUserId = null;
         renderAdminUsers();

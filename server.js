@@ -261,16 +261,100 @@ app.get('/api/admin/users', verifyToken, authorizeRoles('admin'), async (req, re
     try {
         const result = await pool.query(
             `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.role, u.created_at,
-                    a.unit_label, b.name AS building_name
+                    COALESCE(
+                        json_agg(
+                            json_build_object(
+                                'id', a.id,
+                                'unit_label', a.unit_label,
+                                'building_id', b.id,
+                                'building_name', b.name
+                            )
+                            ORDER BY b.name, a.unit_label
+                        ) FILTER (WHERE a.id IS NOT NULL),
+                        '[]'::json
+                    ) AS apartments
              FROM users u
              LEFT JOIN apartments a ON a.owner_user_id = u.id
              LEFT JOIN buildings b ON a.building_id = b.id
+             GROUP BY u.id
              ORDER BY u.username`
         );
         res.json(result.rows);
     } catch (err) {
         console.error('List users error:', err.message);
         res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/admin/users/:id/apartments', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const userId = Number(req.params.id);
+    const apartmentIds = Array.isArray(req.body.apartment_ids)
+        ? [...new Set(req.body.apartment_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))]
+        : null;
+
+    if (!userId || Number.isNaN(userId)) {
+        return res.status(400).json({ error: 'Valid user id is required.' });
+    }
+    if (!apartmentIds) {
+        return res.status(400).json({ error: 'apartment_ids must be an array.' });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const userCheck = await client.query('SELECT id FROM users WHERE id = $1', [userId]);
+        if (userCheck.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'User not found.' });
+        }
+
+        if (apartmentIds.length > 0) {
+            const found = await client.query(
+                'SELECT id FROM apartments WHERE id = ANY($1::int[])',
+                [apartmentIds]
+            );
+            if (found.rows.length !== apartmentIds.length) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'One or more apartments were not found.' });
+            }
+        }
+
+        // Unassign apartments this user currently owns that are not in the new list
+        await client.query(
+            `UPDATE apartments
+             SET owner_user_id = NULL
+             WHERE owner_user_id = $1
+               AND NOT (id = ANY($2::int[]))`,
+            [userId, apartmentIds]
+        );
+
+        if (apartmentIds.length > 0) {
+            // Assign selected apartments to this user (each apartment still has one resident)
+            await client.query(
+                `UPDATE apartments
+                 SET owner_user_id = $1
+                 WHERE id = ANY($2::int[])`,
+                [userId, apartmentIds]
+            );
+        }
+
+        const assigned = await client.query(
+            `SELECT a.id, a.unit_label, b.id AS building_id, b.name AS building_name
+             FROM apartments a
+             JOIN buildings b ON a.building_id = b.id
+             WHERE a.owner_user_id = $1
+             ORDER BY b.name, a.unit_label`,
+            [userId]
+        );
+
+        await client.query('COMMIT');
+        res.json({ apartments: assigned.rows });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('Admin set user apartments error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    } finally {
+        client.release();
     }
 });
 
@@ -576,38 +660,47 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
             });
         }
 
-        // 1. Get the resident's apartment and checking this month's payment status
+        const apartmentsResult = await pool.query(
+            `SELECT a.id, a.unit_label, b.name AS building_name
+             FROM apartments a
+             JOIN buildings b ON a.building_id = b.id
+             WHERE a.owner_user_id = $1
+             ORDER BY b.name, a.unit_label`,
+            [userId]
+        );
+
+        // Payments across all apartments for the current month
         const paymentQuery = `
-            SELECT p.amount_due, p.amount_paid, p.status 
+            SELECT p.amount_due, p.amount_paid, p.status,
+                   a.unit_label, b.name AS building_name
             FROM payments p
             JOIN apartments a ON p.apartment_id = a.id
+            JOIN buildings b ON a.building_id = b.id
             WHERE a.owner_user_id = $1 AND p.period = $2
-            LIMIT 1;
+            ORDER BY b.name, a.unit_label
         `;
         const paymentCheck = await pool.query(paymentQuery, [userId, currentPeriod]);
 
-        let paidThisMonth = false;
-        let expensesAmount = "€0.00";
+        const dueTotal = paymentCheck.rows.reduce((sum, row) => sum + Number(row.amount_due || 0), 0);
+        const unpaidCount = paymentCheck.rows.filter((row) => row.status !== 'paid').length;
+        const paidThisMonth = paymentCheck.rows.length > 0 && unpaidCount === 0;
+        const expensesAmount = `€${dueTotal.toFixed(2)}`;
 
-        if (paymentCheck.rows.length > 0) {
-            const record = paymentCheck.rows[0];
-            expensesAmount = `€${record.amount_due}`;
-            paidThisMonth = (record.status === 'paid');
-        }
-
-        // 2. Fetch recent building announcements/messages for the user's building
+        // Recent announcements from any building this resident belongs to
         const newsQuery = `
-            SELECT m.content as text, to_char(m.created_at, 'Month DD, YYYY') as date, u.username as title
+            SELECT m.content as text,
+                   to_char(m.created_at, 'Month DD, YYYY') as date,
+                   u.username as title
             FROM messages m
             JOIN users u ON m.user_id = u.id
-            JOIN apartments a ON m.building_id = a.building_id
-            WHERE a.owner_user_id = $1
+            WHERE m.building_id IN (
+                SELECT DISTINCT building_id FROM apartments WHERE owner_user_id = $1
+            )
             ORDER BY m.created_at DESC
             LIMIT 5;
         `;
         const newsCheck = await pool.query(newsQuery, [userId]);
 
-        // Default layout response if the building's bulletin board is empty
         const newsFeed = newsCheck.rows.length > 0 ? newsCheck.rows : [
             { title: "Building Management", date: "System Notice", text: "No announcements posted for your building yet." }
         ];
@@ -615,6 +708,10 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
         res.json({
             paidThisMonth,
             expensesAmount,
+            unpaidCount,
+            apartmentCount: apartmentsResult.rows.length,
+            apartments: apartmentsResult.rows,
+            paymentsThisMonth: paymentCheck.rows,
             news: newsFeed
         });
     } catch (err) {
@@ -631,49 +728,81 @@ app.get('/api/portal/:category', verifyToken, async (req, res) => {
     try {
         // PERSONAL DETAILS TAB
         if (category === 'personal') {
-            const profileQuery = `
-                SELECT u.username, u.email, u.role, a.unit_label, b.name as building_name,
-                       b.address, a.size_sqm, a.floor, a.bedrooms, a.bathrooms,
-                       a.outdoor_space, a.parking_space, a.storage_unit, a.roof_access, a.notes
-                FROM users u
-                LEFT JOIN apartments a ON a.owner_user_id = u.id
-                LEFT JOIN buildings b ON a.building_id = b.id
-                WHERE u.id = $1;
-            `;
-            const profileCheck = await pool.query(profileQuery, [userId]);
-            
-            if (profileCheck.rows.length === 0) return res.status(404).json({ error: "No profile data." });
-            
-            const prof = profileCheck.rows[0];
+            const userResult = await pool.query(
+                `SELECT username, email, full_name, phone, role FROM users WHERE id = $1`,
+                [userId]
+            );
+            if (userResult.rows.length === 0) {
+                return res.status(404).json({ error: "No profile data." });
+            }
+
+            const apartmentsResult = await pool.query(
+                `SELECT a.id, a.unit_label, a.size_sqm, a.floor, a.bedrooms, a.bathrooms,
+                        a.outdoor_space, a.parking_space, a.storage_unit, a.roof_access, a.notes,
+                        b.name AS building_name, b.address
+                 FROM apartments a
+                 JOIN buildings b ON a.building_id = b.id
+                 WHERE a.owner_user_id = $1
+                 ORDER BY b.name, a.unit_label`,
+                [userId]
+            );
+
+            const user = userResult.rows[0];
+            const apartments = apartmentsResult.rows.map((apt) => ({
+                id: apt.id,
+                unit: apt.unit_label,
+                building: apt.building_name,
+                address: apt.address || 'N/A',
+                size: apt.size_sqm ? `${apt.size_sqm} m²` : 'N/A',
+                floor: apt.floor || '',
+                bedrooms: apt.bedrooms,
+                bathrooms: apt.bathrooms,
+                outdoor_space: apt.outdoor_space || 'none',
+                parking_space: apt.parking_space || '',
+                storage_unit: apt.storage_unit || '',
+                roof_access: apt.roof_access || 'none',
+                notes: apt.notes || ''
+            }));
+
+            // Keep legacy single-unit fields for the first apartment (backward compatible)
+            const first = apartments[0] || null;
             return res.json({
                 data: {
-                    username: prof.username,
-                    email: prof.email || '',
-                    role: prof.role,
-                    unit: prof.unit_label || "No Unit Assigned",
-                    building: prof.building_name || "N/A",
-                    address: prof.address || "N/A",
-                    size: prof.size_sqm ? `${prof.size_sqm} m²` : "N/A",
-                    floor: prof.floor || '',
-                    bedrooms: prof.bedrooms,
-                    bathrooms: prof.bathrooms,
-                    outdoor_space: prof.outdoor_space || 'none',
-                    parking_space: prof.parking_space || '',
-                    storage_unit: prof.storage_unit || '',
-                    roof_access: prof.roof_access || 'none',
-                    notes: prof.notes || ''
+                    username: user.username,
+                    full_name: user.full_name || '',
+                    email: user.email || '',
+                    phone: user.phone || '',
+                    role: user.role,
+                    apartments,
+                    unit: first ? first.unit : 'No Unit Assigned',
+                    building: first ? first.building : 'N/A',
+                    address: first ? first.address : 'N/A',
+                    size: first ? first.size : 'N/A',
+                    floor: first ? first.floor : '',
+                    bedrooms: first ? first.bedrooms : null,
+                    bathrooms: first ? first.bathrooms : null,
+                    outdoor_space: first ? first.outdoor_space : 'none',
+                    parking_space: first ? first.parking_space : '',
+                    storage_unit: first ? first.storage_unit : '',
+                    roof_access: first ? first.roof_access : 'none',
+                    notes: first ? first.notes : ''
                 }
             });
         }
 
-        // EXPENSES TAB (Shows full history of tracking logs for their unit)
+        // EXPENSES TAB (Shows full history across all units)
         if (category === 'expenses') {
             const expensesQuery = `
-                SELECT to_char(p.period, 'Month YYYY') as item, concat('€', p.amount_due) as amount, p.status
+                SELECT to_char(p.period, 'Month YYYY') as item,
+                       concat('€', p.amount_due) as amount,
+                       p.status,
+                       a.unit_label,
+                       b.name AS building_name
                 FROM payments p
                 JOIN apartments a ON p.apartment_id = a.id
+                JOIN buildings b ON a.building_id = b.id
                 WHERE a.owner_user_id = $1
-                ORDER BY p.period DESC;
+                ORDER BY p.period DESC, b.name, a.unit_label;
             `;
             const historyCheck = await pool.query(expensesQuery, [userId]);
             return res.json({ data: historyCheck.rows });
@@ -1102,38 +1231,48 @@ app.delete('/api/apartments/:id', verifyToken, authorizeRoles('admin'), async (r
         res.status(500).json({ error: "Database server error." });
     }
 });
- // Assign a registered user as the owner of an apartment (admin only)
+ // Assign or unassign a registered user as the owner of an apartment (admin only)
 app.put('/api/apartments/:apartmentId/assign-owner', verifyToken, authorizeRoles('admin'), async (req, res) => {
     const { apartmentId } = req.params;
-    const { username } = req.body;
- 
-    if (!username) {
-        return res.status(400).json({ error: "username is required." });
-    }
- 
+    const { username, user_id: bodyUserId, unassign } = req.body;
+
     try {
-        const userResult = await pool.query(
-            'SELECT id FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM($1))',
-            [username]
-        );
-        if (userResult.rows.length === 0) {
-            return res.status(404).json({ error: "No registered user with that username." });
+        let userId = null;
+        if (!unassign) {
+            const requestedId = Number(bodyUserId);
+            if (Number.isInteger(requestedId) && requestedId > 0) {
+                const byId = await pool.query('SELECT id FROM users WHERE id = $1', [requestedId]);
+                if (byId.rows.length === 0) {
+                    return res.status(404).json({ error: 'No registered user with that id.' });
+                }
+                userId = byId.rows[0].id;
+            } else if (username) {
+                const userResult = await pool.query(
+                    'SELECT id FROM users WHERE LOWER(TRIM(username)) = LOWER(TRIM($1))',
+                    [username]
+                );
+                if (userResult.rows.length === 0) {
+                    return res.status(404).json({ error: 'No registered user with that username.' });
+                }
+                userId = userResult.rows[0].id;
+            } else {
+                return res.status(400).json({ error: 'username or user_id is required (or set unassign: true).' });
+            }
         }
-        const userId = userResult.rows[0].id;
- 
+
         const result = await pool.query(
             'UPDATE apartments SET owner_user_id = $1 WHERE id = $2 RETURNING *',
             [userId, apartmentId]
         );
- 
+
         if (result.rows.length === 0) {
-            return res.status(404).json({ error: "Apartment not found." });
+            return res.status(404).json({ error: 'Apartment not found.' });
         }
- 
+
         res.json(result.rows[0]);
     } catch (err) {
-        console.error("Assign owner error:", err.message);
-        res.status(500).json({ error: "Database server error." });
+        console.error('Assign owner error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
     }
 });
 

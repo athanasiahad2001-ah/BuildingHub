@@ -847,12 +847,17 @@
                 Apartment: <strong id="assign-apt-label">—</strong>
             </p>
             <div class="form-group">
-                <label>Registered Username *</label>
-                <input type="text" id="input-owner-username" placeholder="Enter the user's username">
+                <label for="input-owner-search">Select registered user *</label>
+                <input type="search" id="input-owner-search" placeholder="Search by name, username, or email…" autocomplete="off" style="margin-bottom:8px;">
+                <select id="select-owner-user" size="8" style="width:100%;min-height:160px;">
+                    <option value="">Loading users…</option>
+                </select>
             </div>
+            <p style="font-size:12px;color:var(--grey-400);margin:0;">Pick an existing account. The same user can be assigned to multiple apartments.</p>
         </div>
         <div class="modal-footer">
             <button class="btn btn-ghost" data-close="modal-assign-owner">Cancel</button>
+            <button class="btn btn-ghost" id="btn-unassign-owner">Unassign</button>
             <button class="btn btn-primary" id="btn-save-owner">Assign Owner</button>
         </div>
     </div>
@@ -941,6 +946,11 @@
                     <option value="admin">admin</option>
                 </select>
             </div>
+            <div class="form-group">
+                <label>Assigned apartments</label>
+                <p style="font-size:12px;color:var(--grey-400);margin:0 0 8px;">A user can own/rent many units. Each apartment still has one resident.</p>
+                <div id="edit-user-apartments" style="max-height:180px;overflow-y:auto;border:1px solid var(--grey-200);border-radius:8px;padding:10px;"></div>
+            </div>
             <p style="font-size:12px;color:var(--grey-400);margin:0;">Passwords are never shown here. Use Reset Password to set a new one.</p>
         </div>
         <div class="modal-footer">
@@ -950,6 +960,6 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-user-edit-delete"></script>
+<script src="app.js?v=20261213-multi-apt-user-select"></script>
 </body>
 </html>
