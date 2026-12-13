@@ -489,12 +489,20 @@ async function renderOwnerPersonal() {
 
 let assignOwnerUsersCache = null;
 
-function formatAssignOwnerOption(user) {
+function userInitials(user) {
     const name = (user.full_name || '').trim();
-    const email = (user.email || '').trim();
-    const role = user.role === 'admin' ? ' · admin' : '';
-    const primary = name ? `${name} (${user.username})` : user.username;
-    return email ? `${primary} — ${email}${role}` : `${primary}${role}`;
+    if (name) {
+        const parts = name.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+        return name.slice(0, 2).toUpperCase();
+    }
+    return String(user.username || '?').slice(0, 2).toUpperCase();
+}
+
+function apartmentCountForUser(user) {
+    if (Array.isArray(user.apartments)) return user.apartments.length;
+    if (Number.isFinite(Number(user.apartment_count))) return Number(user.apartment_count);
+    return 0;
 }
 
 async function loadAssignOwnerUsers() {
@@ -508,43 +516,121 @@ async function loadAssignOwnerUsers() {
     return assignOwnerUsersCache;
 }
 
-function filterAssignOwnerOptions() {
-    const select = document.getElementById('select-owner-user');
-    const search = (document.getElementById('input-owner-search')?.value || '').trim().toLowerCase();
-    if (!select) return;
-    [...select.options].forEach((opt) => {
-        if (!opt.value) {
-            opt.hidden = Boolean(search);
-            return;
-        }
-        const hay = `${opt.textContent || ''} ${opt.dataset.search || ''}`.toLowerCase();
-        opt.hidden = Boolean(search) && !hay.includes(search);
+function setSelectedAssignOwner(username, userId) {
+    const usernameInput = document.getElementById('select-owner-user');
+    const userIdInput = document.getElementById('select-owner-user-id');
+    if (usernameInput) usernameInput.value = username || '';
+    if (userIdInput) userIdInput.value = userId ? String(userId) : '';
+
+    const list = document.getElementById('assign-owner-user-list');
+    if (!list) return;
+    list.querySelectorAll('.user-picker-row').forEach((row) => {
+        const selected = username && row.dataset.username === username;
+        row.classList.toggle('is-selected', selected);
+        row.setAttribute('aria-selected', selected ? 'true' : 'false');
     });
 }
 
+function filterAssignOwnerOptions() {
+    const list = document.getElementById('assign-owner-user-list');
+    const search = (document.getElementById('input-owner-search')?.value || '').trim().toLowerCase();
+    if (!list) return;
+
+    const rows = [...list.querySelectorAll('.user-picker-row')];
+    if (!rows.length) return;
+
+    let visible = 0;
+    rows.forEach((row) => {
+        const hay = (row.dataset.search || '').toLowerCase();
+        const match = !search || hay.includes(search);
+        row.hidden = !match;
+        if (match) visible += 1;
+    });
+
+    let emptyEl = list.querySelector('.user-picker-empty[data-filter-empty="1"]');
+    if (visible === 0) {
+        if (!emptyEl) {
+            emptyEl = document.createElement('div');
+            emptyEl.className = 'user-picker-empty';
+            emptyEl.dataset.filterEmpty = '1';
+            emptyEl.innerHTML = `<strong>No matches</strong>Try a different name, username, or email.`;
+            list.appendChild(emptyEl);
+        }
+        emptyEl.hidden = false;
+    } else if (emptyEl) {
+        emptyEl.hidden = true;
+    }
+}
+
+function renderAssignOwnerRow(user, isSelected) {
+    const fullName = (user.full_name || '').trim();
+    const email = (user.email || '').trim();
+    const aptCount = apartmentCountForUser(user);
+    const displayName = fullName || user.username;
+    const usernameLine = fullName ? `@${user.username}` : '';
+    const searchBits = [user.username, user.full_name, user.email, user.role].filter(Boolean).join(' ');
+    const chips = [
+        user.role === 'admin' ? `<span class="user-picker-chip role-admin">Admin</span>` : '',
+        aptCount > 0 ? `<span class="user-picker-chip">${aptCount} apt${aptCount === 1 ? '' : 's'}</span>` : `<span class="user-picker-chip">No apts</span>`
+    ].filter(Boolean).join('');
+
+    return `
+        <button type="button"
+            class="user-picker-row${isSelected ? ' is-selected' : ''}"
+            role="option"
+            aria-selected="${isSelected ? 'true' : 'false'}"
+            data-username="${escapeHtml(user.username)}"
+            data-user-id="${user.id}"
+            data-search="${escapeHtml(searchBits)}">
+            <span class="user-picker-avatar" aria-hidden="true">${escapeHtml(userInitials(user))}</span>
+            <span class="user-picker-meta">
+                <span class="user-picker-name">${escapeHtml(displayName)}${usernameLine ? ` <span style="font-weight:500;color:var(--grey-400);">${escapeHtml(usernameLine)}</span>` : ''}</span>
+                <span class="user-picker-email">${escapeHtml(email || 'No email on file')}</span>
+                <span class="user-picker-chips">${chips}</span>
+            </span>
+            <span class="user-picker-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                    <path d="M5 12l5 5L20 7" stroke-linecap="round" stroke-linejoin="round"></path>
+                </svg>
+            </span>
+        </button>`;
+}
+
 async function fillAssignOwnerSelect(currentUsername = '') {
-    const select = document.getElementById('select-owner-user');
+    const list = document.getElementById('assign-owner-user-list');
     const searchInput = document.getElementById('input-owner-search');
-    if (!select) return;
+    if (!list) return;
     if (searchInput) searchInput.value = '';
-    select.innerHTML = `<option value="">Loading users…</option>`;
+    setSelectedAssignOwner('', null);
+    list.innerHTML = `<div class="user-picker-loading">Loading users…</div>`;
     try {
         const users = await loadAssignOwnerUsers();
         if (!users.length) {
-            select.innerHTML = `<option value="">No registered users found</option>`;
+            list.innerHTML = `<div class="user-picker-empty"><strong>No registered users</strong>Create a user account first, then assign them here.</div>`;
             return;
         }
-        select.innerHTML = `<option value="">— Select a user —</option>` + users.map((u) => {
-            const label = formatAssignOwnerOption(u);
-            const searchBits = [u.username, u.full_name, u.email, u.role].filter(Boolean).join(' ');
-            const selected = currentUsername && String(u.username).toLowerCase() === String(currentUsername).toLowerCase()
-                ? ' selected'
-                : '';
-            return `<option value="${escapeHtml(u.username)}" data-user-id="${u.id}" data-search="${escapeHtml(searchBits)}"${selected}>${escapeHtml(label)}</option>`;
-        }).join('');
+
+        const selected = users.find(
+            (u) => currentUsername && String(u.username).toLowerCase() === String(currentUsername).toLowerCase()
+        );
+        list.innerHTML = users
+            .map((u) => renderAssignOwnerRow(
+                u,
+                selected ? String(u.id) === String(selected.id) : false
+            ))
+            .join('');
+
+        if (selected) setSelectedAssignOwner(selected.username, selected.id);
+
+        list.querySelectorAll('.user-picker-row').forEach((row) => {
+            row.addEventListener('click', () => {
+                setSelectedAssignOwner(row.dataset.username, Number(row.dataset.userId) || null);
+            });
+        });
+
         filterAssignOwnerOptions();
     } catch (err) {
-        select.innerHTML = `<option value="">${escapeHtml(err.message)}</option>`;
+        list.innerHTML = `<div class="user-picker-empty"><strong>Couldn’t load users</strong>${escapeHtml(err.message)}</div>`;
     }
 }
 
@@ -1663,9 +1749,8 @@ document.getElementById('btn-save-apartment')?.addEventListener('click', async (
 document.getElementById('input-owner-search')?.addEventListener('input', filterAssignOwnerOptions);
 
 document.getElementById('btn-save-owner')?.addEventListener('click', async () => {
-    const select = document.getElementById('select-owner-user');
-    const username = (select?.value || '').trim();
-    const userId = Number(select?.selectedOptions?.[0]?.dataset?.userId || 0) || null;
+    const username = (document.getElementById('select-owner-user')?.value || '').trim();
+    const userId = Number(document.getElementById('select-owner-user-id')?.value || 0) || null;
     if (!username) return alert('Select a registered user.');
     try {
         await apiFetch(`/api/apartments/${assignApartmentId}/assign-owner`, {

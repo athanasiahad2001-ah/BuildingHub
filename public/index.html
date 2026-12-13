@@ -548,6 +548,191 @@
         .modal-body { padding: 20px 24px; }
         .modal-footer { padding: 16px 24px; border-top: 1px solid var(--grey-100); display: flex; gap: 8px; justify-content: flex-end; }
 
+        /* ASSIGN OWNER USER PICKER */
+        #modal-assign-owner .modal { max-width: 480px; }
+
+        .user-picker-search {
+            position: relative;
+            margin-bottom: 10px;
+        }
+
+        .user-picker-search svg {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 16px;
+            height: 16px;
+            color: var(--grey-400);
+            pointer-events: none;
+        }
+
+        .user-picker-search input {
+            width: 100%;
+            padding: 10px 12px 10px 38px;
+            border: 1.5px solid var(--grey-200);
+            border-radius: var(--radius);
+            font-size: 14px;
+            color: var(--grey-800);
+            background: var(--white);
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+
+        .user-picker-search input:focus {
+            outline: none;
+            border-color: var(--amber);
+            box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
+        }
+
+        .user-picker-list {
+            max-height: 280px;
+            overflow-y: auto;
+            border: 1.5px solid var(--grey-200);
+            border-radius: 10px;
+            background: var(--grey-50);
+            padding: 6px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .user-picker-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            width: 100%;
+            text-align: left;
+            padding: 10px 12px;
+            border: 1.5px solid transparent;
+            border-radius: 8px;
+            background: var(--white);
+            cursor: pointer;
+            transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
+            font: inherit;
+            color: inherit;
+        }
+
+        .user-picker-row:hover {
+            border-color: rgba(245, 158, 11, 0.45);
+            background: #fffbeb;
+        }
+
+        .user-picker-row.is-selected {
+            border-color: var(--amber);
+            background: #fff7ed;
+            box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.18);
+        }
+
+        .user-picker-avatar {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: var(--navy);
+            color: var(--amber);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            flex-shrink: 0;
+        }
+
+        .user-picker-row.is-selected .user-picker-avatar {
+            background: var(--amber);
+            color: var(--navy);
+        }
+
+        .user-picker-meta {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .user-picker-name {
+            display: block;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--navy);
+            line-height: 1.3;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .user-picker-email {
+            display: block;
+            font-size: 12px;
+            color: var(--grey-400);
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .user-picker-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-top: 6px;
+        }
+
+        .user-picker-chip {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            line-height: 1.3;
+            background: var(--grey-100);
+            color: var(--grey-600);
+        }
+
+        .user-picker-chip.role-admin {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .user-picker-check {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            border: 1.5px solid var(--grey-200);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            color: transparent;
+            background: var(--white);
+            transition: background 0.12s, border-color 0.12s, color 0.12s;
+        }
+
+        .user-picker-check svg {
+            width: 12px;
+            height: 12px;
+        }
+
+        .user-picker-row.is-selected .user-picker-check {
+            background: var(--amber);
+            border-color: var(--amber);
+            color: var(--navy);
+        }
+
+        .user-picker-empty,
+        .user-picker-loading {
+            padding: 28px 16px;
+            text-align: center;
+            color: var(--grey-400);
+            font-size: 13px;
+        }
+
+        .user-picker-empty strong {
+            display: block;
+            color: var(--grey-600);
+            font-size: 14px;
+            margin-bottom: 4px;
+        }
+
         /* EMPTY STATE */
         .empty-state {
             text-align: center;
@@ -846,12 +1031,20 @@
             <p style="font-size:13px; color:var(--grey-600); margin-bottom:14px;">
                 Apartment: <strong id="assign-apt-label">—</strong>
             </p>
-            <div class="form-group">
+            <div class="form-group" style="margin-bottom:10px;">
                 <label for="input-owner-search">Select registered user *</label>
-                <input type="search" id="input-owner-search" placeholder="Search by name, username, or email…" autocomplete="off" style="margin-bottom:8px;">
-                <select id="select-owner-user" size="8" style="width:100%;min-height:160px;">
-                    <option value="">Loading users…</option>
-                </select>
+                <div class="user-picker-search">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"></circle>
+                        <path d="M20 20l-3.5-3.5" stroke-linecap="round"></path>
+                    </svg>
+                    <input type="search" id="input-owner-search" placeholder="Search by name, username, or email…" autocomplete="off">
+                </div>
+                <div id="assign-owner-user-list" class="user-picker-list" role="listbox" aria-label="Registered users">
+                    <div class="user-picker-loading">Loading users…</div>
+                </div>
+                <input type="hidden" id="select-owner-user" value="">
+                <input type="hidden" id="select-owner-user-id" value="">
             </div>
             <p style="font-size:12px;color:var(--grey-400);margin:0;">Pick an existing account. The same user can be assigned to multiple apartments.</p>
         </div>
@@ -960,6 +1153,6 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-multi-apt-user-select"></script>
+<script src="app.js?v=20261213-assign-picker-ui"></script>
 </body>
 </html>
