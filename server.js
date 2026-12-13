@@ -274,6 +274,24 @@ app.get('/api/admin/users', verifyToken, authorizeRoles('admin'), async (req, re
     }
 });
 
+app.get('/api/admin/apartments', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT a.id, a.unit_label, a.size_sqm, a.floor, a.bedrooms, a.bathrooms,
+                    a.building_id, b.name AS building_name, b.address AS building_address,
+                    u.username AS owner_username, u.email AS owner_email
+             FROM apartments a
+             JOIN buildings b ON a.building_id = b.id
+             LEFT JOIN users u ON a.owner_user_id = u.id
+             ORDER BY b.name, a.unit_label`
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('List all apartments error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
 app.put('/api/admin/users/:id/password', verifyToken, authorizeRoles('admin'), async (req, res) => {
     const userId = Number(req.params.id);
     const { newPassword } = req.body;

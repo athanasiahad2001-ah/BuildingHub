@@ -309,6 +309,7 @@ function renderSidebarToolbar(userRole) {
     categories.forEach(cat => {
         const item = document.createElement('a');
         item.className = `nav-item ${currentView === cat.id ? 'active' : ''}`;
+        item.dataset.view = cat.id;
         item.href = '#';
         item.innerHTML = `<span>${cat.icon}</span> <span>${cat.label}</span>`;
         item.addEventListener('click', (e) => {
@@ -646,6 +647,8 @@ function escapeHtml(text) {
 }
 
 // --- Admin Views ---
+let adminHomeList = 'buildings';
+
 async function renderAdminHome() {
     pageTitle.innerText = 'Admin Dashboard';
     topbarActions.innerHTML = '';
@@ -658,24 +661,185 @@ async function renderAdminHome() {
 
     pageContent.innerHTML = `
         <div class="stats-grid">
-            <div class="stat-card"><div class="stat-icon blue">🏢</div><div class="stat-info"><div class="stat-value">${buildings}</div><div class="stat-label">Buildings</div></div></div>
-            <div class="stat-card"><div class="stat-icon amber">🚪</div><div class="stat-info"><div class="stat-value">${apartments}</div><div class="stat-label">Apartments</div></div></div>
-            <div class="stat-card"><div class="stat-icon green">👥</div><div class="stat-info"><div class="stat-value">${residents}</div><div class="stat-label">Residents</div></div></div>
-            <div class="stat-card"><div class="stat-icon red">💰</div><div class="stat-info"><div class="stat-value">€${monthExpenses.toFixed(2)}</div><div class="stat-label">This Month</div></div></div>
+            <div class="stat-card is-clickable ${adminHomeList === 'buildings' ? 'is-active' : ''}" data-admin-list="buildings">
+                <div class="stat-icon blue">🏢</div>
+                <div class="stat-info">
+                    <div class="stat-value">${buildings}</div>
+                    <div class="stat-label">Buildings</div>
+                    <div class="stat-hint">View list</div>
+                </div>
+            </div>
+            <div class="stat-card is-clickable ${adminHomeList === 'apartments' ? 'is-active' : ''}" data-admin-list="apartments">
+                <div class="stat-icon amber">🚪</div>
+                <div class="stat-info">
+                    <div class="stat-value">${apartments}</div>
+                    <div class="stat-label">Apartments</div>
+                    <div class="stat-hint">View list</div>
+                </div>
+            </div>
+            <div class="stat-card is-clickable ${adminHomeList === 'residents' ? 'is-active' : ''}" data-admin-list="residents">
+                <div class="stat-icon green">👥</div>
+                <div class="stat-info">
+                    <div class="stat-value">${residents}</div>
+                    <div class="stat-label">Residents</div>
+                    <div class="stat-hint">View list</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon red">💰</div>
+                <div class="stat-info">
+                    <div class="stat-value">€${monthExpenses.toFixed(2)}</div>
+                    <div class="stat-label">This Month</div>
+                </div>
+            </div>
+        </div>
+        <div class="card" style="margin-bottom:24px;">
+            <div class="card-header">
+                <span class="card-title" id="admin-list-title">Loading…</span>
+                <button class="btn btn-ghost btn-sm" id="goto-buildings">Open Buildings</button>
+            </div>
+            <div class="card-body table-wrap" id="admin-list-body">
+                <div class="loading"><div class="spinner"></div> Loading...</div>
+            </div>
         </div>
         <div class="card">
             <div class="card-header"><span class="card-title">Quick Start</span></div>
             <div class="card-body">
-                <p style="font-size:14px;color:var(--grey-600);margin-bottom:12px;">Manage your buildings from the Buildings tab. Add apartments, assign owners, record expenses, and approve payments.</p>
-                <button class="btn btn-primary btn-sm" id="goto-buildings">Go to Buildings</button>
+                <p style="font-size:14px;color:var(--grey-600);margin-bottom:12px;">Click a count above to see the full list. Manage buildings, apartments, owners, expenses, and payments from Buildings.</p>
+                <button class="btn btn-primary btn-sm" id="goto-buildings-secondary">Go to Buildings</button>
             </div>
         </div>`;
 
-    document.getElementById('goto-buildings').addEventListener('click', () => {
+    const goBuildings = () => {
         currentView = 'admin-buildings';
         document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+        document.querySelector('.nav-item[data-view="admin-buildings"]')?.classList.add('active');
         switchDashboardView('admin');
+    };
+    document.getElementById('goto-buildings')?.addEventListener('click', goBuildings);
+    document.getElementById('goto-buildings-secondary')?.addEventListener('click', goBuildings);
+
+    document.querySelectorAll('[data-admin-list]').forEach((card) => {
+        card.addEventListener('click', () => {
+            adminHomeList = card.dataset.adminList;
+            document.querySelectorAll('[data-admin-list]').forEach((el) => {
+                el.classList.toggle('is-active', el.dataset.adminList === adminHomeList);
+            });
+            loadAdminHomeList(adminHomeList);
+        });
     });
+
+    await loadAdminHomeList(adminHomeList);
+}
+
+async function loadAdminHomeList(listType) {
+    const titleEl = document.getElementById('admin-list-title');
+    const bodyEl = document.getElementById('admin-list-body');
+    if (!titleEl || !bodyEl) return;
+
+    bodyEl.innerHTML = `<div class="loading"><div class="spinner"></div> Loading...</div>`;
+
+    try {
+        if (listType === 'buildings') {
+            titleEl.innerText = 'Buildings';
+            const buildings = await apiFetch('/api/buildings');
+            titleEl.innerText = `Buildings (${buildings.length})`;
+            if (!buildings.length) {
+                bodyEl.innerHTML = `<p class="empty-state" style="padding:16px;">No buildings yet.</p>`;
+                return;
+            }
+            bodyEl.innerHTML = `
+                <table>
+                    <thead><tr><th>Name</th><th>Address</th><th></th></tr></thead>
+                    <tbody>
+                        ${buildings.map((b) => `
+                            <tr>
+                                <td><strong>${escapeHtml(b.name)}</strong></td>
+                                <td>${escapeHtml(b.address || '—')}</td>
+                                <td class="action-cell">
+                                    <button class="btn btn-primary btn-sm btn-open-building" data-id="${b.id}" data-name="${escapeHtml(b.name)}">Manage</button>
+                                </td>
+                            </tr>`).join('')}
+                    </tbody>
+                </table>`;
+            bodyEl.querySelectorAll('.btn-open-building').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    selectedBuildingId = parseInt(btn.dataset.id, 10);
+                    selectedBuildingName = btn.dataset.name;
+                    currentView = 'admin-buildings';
+                    document.querySelectorAll('.nav-item').forEach((el) => el.classList.remove('active'));
+                    document.querySelector('.nav-item[data-view="admin-buildings"]')?.classList.add('active');
+                    switchDashboardView('admin');
+                });
+            });
+            return;
+        }
+
+        if (listType === 'apartments') {
+            titleEl.innerText = 'Apartments';
+            const apartments = await apiFetch('/api/admin/apartments');
+            titleEl.innerText = `Apartments (${apartments.length})`;
+            if (!apartments.length) {
+                bodyEl.innerHTML = `<p class="empty-state" style="padding:16px;">No apartments yet.</p>`;
+                return;
+            }
+            bodyEl.innerHTML = `
+                <table>
+                    <thead><tr><th>Unit</th><th>Building</th><th>Size</th><th>Owner</th><th></th></tr></thead>
+                    <tbody>
+                        ${apartments.map((a) => `
+                            <tr>
+                                <td><strong>${escapeHtml(a.unit_label)}</strong></td>
+                                <td>${escapeHtml(a.building_name)}${a.building_address ? `<div style="font-size:11px;color:var(--grey-400);">${escapeHtml(a.building_address)}</div>` : ''}</td>
+                                <td>${a.size_sqm} m²</td>
+                                <td>${a.owner_username ? escapeHtml(a.owner_username) : '<span class="badge badge-amber">Unassigned</span>'}</td>
+                                <td class="action-cell">
+                                    <button class="btn btn-ghost btn-sm btn-open-building" data-id="${a.building_id}" data-name="${escapeHtml(a.building_name)}">Open building</button>
+                                </td>
+                            </tr>`).join('')}
+                    </tbody>
+                </table>`;
+            bodyEl.querySelectorAll('.btn-open-building').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    selectedBuildingId = parseInt(btn.dataset.id, 10);
+                    selectedBuildingName = btn.dataset.name;
+                    currentView = 'admin-buildings';
+                    document.querySelectorAll('.nav-item').forEach((el) => el.classList.remove('active'));
+                    document.querySelector('.nav-item[data-view="admin-buildings"]')?.classList.add('active');
+                    switchDashboardView('admin');
+                });
+            });
+            return;
+        }
+
+        titleEl.innerText = 'Residents';
+        const users = await apiFetch('/api/admin/users');
+        const residents = users.filter((u) => u.role === 'user');
+        titleEl.innerText = `Residents (${residents.length})`;
+        if (!residents.length) {
+            bodyEl.innerHTML = `<p class="empty-state" style="padding:16px;">No residents yet.</p>`;
+            return;
+        }
+        bodyEl.innerHTML = `
+            <table>
+                <thead><tr><th>Username</th><th>Email</th><th>Role</th><th>Apartment</th></tr></thead>
+                <tbody>
+                    ${residents.map((u) => `
+                        <tr>
+                            <td><strong>${escapeHtml(u.username)}</strong></td>
+                            <td>${u.email ? escapeHtml(u.email) : '<span class="badge badge-amber">No email</span>'}</td>
+                            <td><span class="badge badge-grey">${escapeHtml(u.role)}</span></td>
+                            <td>${escapeHtml(u.building_name || '—')}${u.unit_label ? ` (${escapeHtml(u.unit_label)})` : ''}</td>
+                        </tr>`).join('')}
+                </tbody>
+            </table>`;
+    } catch (err) {
+        bodyEl.innerHTML = `
+            <div style="padding:16px;color:#991b1b;">
+                <strong>Could not load list</strong>
+                <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(err.message)}</p>
+            </div>`;
+    }
 }
 
 async function renderAdminBuildings() {

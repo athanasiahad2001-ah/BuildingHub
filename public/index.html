@@ -332,6 +332,29 @@
             gap: 14px;
         }
 
+        .stat-card.is-clickable {
+            cursor: pointer;
+            transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+            border: 1.5px solid transparent;
+        }
+
+        .stat-card.is-clickable:hover {
+            border-color: var(--grey-200);
+            box-shadow: var(--shadow-md);
+            transform: translateY(-1px);
+        }
+
+        .stat-card.is-active {
+            border-color: var(--amber);
+            box-shadow: 0 0 0 3px rgba(245,158,11,0.12);
+        }
+
+        .stat-card .stat-hint {
+            font-size: 11px;
+            color: var(--amber-dark);
+            margin-top: 4px;
+        }
+
         .stat-icon {
             width: 42px; height: 42px;
             border-radius: 9px;
@@ -828,6 +851,6 @@
     </div>
 </div>
 
-<script src="app.js?v=20261205-edit"></script>
+<script src="app.js?v=20261213-admin-lists"></script>
 </body>
 </html>
