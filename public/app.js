@@ -9,9 +9,41 @@ let assignApartmentLabel = null;
 let editingApartmentId = null;
 let editingBuildingId = null;
 let editingUserId = null;
+let editingVendorId = null;
+let closingVoteId = null;
+let voteBuildingVendors = [];
 let resetUserId = null;
 let emailUserId = null;
 let pendingResetToken = null;
+let vendorsCache = null;
+
+const VENDOR_CATEGORIES = [
+    'Cleaning',
+    'Plumber',
+    'Electrician',
+    'Mechanical/HVAC',
+    'Elevator',
+    'Gardening',
+    'Security',
+    'Pest control',
+    'Painting',
+    'General maintenance',
+    'Other'
+];
+
+const VENDOR_CATEGORY_META = {
+    Cleaning: { icon: '🧹', tone: 'blue' },
+    Plumber: { icon: '🔧', tone: 'blue' },
+    Electrician: { icon: '⚡', tone: 'amber' },
+    'Mechanical/HVAC': { icon: '❄️', tone: 'blue' },
+    Elevator: { icon: '🛗', tone: 'grey' },
+    Gardening: { icon: '🌿', tone: 'green' },
+    Security: { icon: '🛡️', tone: 'red' },
+    'Pest control': { icon: '🐛', tone: 'amber' },
+    Painting: { icon: '🎨', tone: 'blue' },
+    'General maintenance': { icon: '🛠️', tone: 'grey' },
+    Other: { icon: '📦', tone: 'grey' }
+};
 
 const BUILDING_FACILITY_LABELS = {
     elevator: 'Elevator',
@@ -315,6 +347,7 @@ function renderSidebarToolbar(userRole) {
     const adminCategories = [
         { id: 'admin-home', label: 'Admin Dashboard', icon: '📊' },
         { id: 'admin-buildings', label: 'Buildings', icon: '🏢' },
+        { id: 'admin-vendors', label: 'Vendors', icon: '🧰' },
         { id: 'admin-users', label: 'Users', icon: '👥' }
     ];
 
@@ -673,6 +706,218 @@ function formatUserApartments(apartments) {
         .join('');
 }
 
+function vendorCategoryMeta(category) {
+    return VENDOR_CATEGORY_META[category] || VENDOR_CATEGORY_META.Other;
+}
+
+function formatVendorWebsiteLabel(url) {
+    if (!url) return '';
+    try {
+        const parsed = new URL(url);
+        return parsed.hostname.replace(/^www\./, '') + (parsed.pathname !== '/' ? parsed.pathname : '');
+    } catch (_) {
+        return url;
+    }
+}
+
+function formatVendorCost(vendor) {
+    if (vendor.cost_amount === null || vendor.cost_amount === undefined || vendor.cost_amount === '') return '';
+    const amount = `€${Number(vendor.cost_amount).toFixed(2)}`;
+    const unit = vendor.cost_unit ? ` ${vendor.cost_unit}` : '';
+    return `${amount}${unit}`;
+}
+
+function clearVendorForm() {
+    document.getElementById('input-vendor-name').value = '';
+    document.getElementById('input-vendor-category').value = VENDOR_CATEGORIES[0];
+    document.getElementById('input-vendor-building').value = '';
+    document.getElementById('input-vendor-contact').value = '';
+    document.getElementById('input-vendor-phone').value = '';
+    document.getElementById('input-vendor-email').value = '';
+    document.getElementById('input-vendor-website').value = '';
+    document.getElementById('input-vendor-cost').value = '';
+    document.getElementById('input-vendor-cost-unit').value = '';
+    document.getElementById('input-vendor-cost-notes').value = '';
+    document.getElementById('input-vendor-notes').value = '';
+    document.getElementById('input-vendor-active').checked = true;
+}
+
+async function populateVendorFormSelects() {
+    const categorySelect = document.getElementById('input-vendor-category');
+    const buildingSelect = document.getElementById('input-vendor-building');
+    if (categorySelect && !categorySelect.options.length) {
+        categorySelect.innerHTML = VENDOR_CATEGORIES
+            .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+            .join('');
+    } else if (categorySelect && categorySelect.options.length !== VENDOR_CATEGORIES.length) {
+        categorySelect.innerHTML = VENDOR_CATEGORIES
+            .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+            .join('');
+    }
+
+    if (buildingSelect) {
+        const buildings = await apiFetch('/api/buildings');
+        buildingSelect.innerHTML = `<option value="">All buildings</option>` + buildings
+            .map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`)
+            .join('');
+    }
+}
+
+async function openVendorModal(vendor = null) {
+    await populateVendorFormSelects();
+    editingVendorId = vendor ? vendor.id : null;
+    document.getElementById('vendor-modal-title').innerText = vendor ? 'Edit Vendor' : 'Add Vendor';
+    document.getElementById('btn-save-vendor').innerText = vendor ? 'Save Changes' : 'Add Vendor';
+    if (vendor) {
+        document.getElementById('input-vendor-name').value = vendor.name || '';
+        document.getElementById('input-vendor-category').value = vendor.category || VENDOR_CATEGORIES[0];
+        document.getElementById('input-vendor-building').value = vendor.building_id || '';
+        document.getElementById('input-vendor-contact').value = vendor.contact_person || '';
+        document.getElementById('input-vendor-phone').value = vendor.phone || '';
+        document.getElementById('input-vendor-email').value = vendor.email || '';
+        document.getElementById('input-vendor-website').value = vendor.website || '';
+        document.getElementById('input-vendor-cost').value = vendor.cost_amount ?? '';
+        document.getElementById('input-vendor-cost-unit').value = vendor.cost_unit || '';
+        document.getElementById('input-vendor-cost-notes').value = vendor.cost_notes || '';
+        document.getElementById('input-vendor-notes').value = vendor.notes || '';
+        document.getElementById('input-vendor-active').checked = vendor.is_active !== false;
+    } else {
+        clearVendorForm();
+    }
+    openModal('modal-vendor');
+}
+
+function renderVendorCard(vendor) {
+    const meta = vendorCategoryMeta(vendor.category);
+    const phoneHref = vendor.phone ? `tel:${encodeURIComponent(String(vendor.phone).replace(/\s+/g, ''))}` : '';
+    const mailHref = vendor.email ? `mailto:${encodeURIComponent(vendor.email)}` : '';
+    const websiteLabel = formatVendorWebsiteLabel(vendor.website);
+
+    return `
+        <article class="vendor-card ${vendor.is_active ? '' : 'is-inactive'}" data-vendor-id="${vendor.id}">
+            <div class="vendor-card-top">
+                <div class="vendor-icon" title="${escapeHtml(vendor.category)}">${meta.icon}</div>
+                <div class="vendor-card-title">
+                    <strong>${escapeHtml(vendor.name)}</strong>
+                    <div class="muted">${escapeHtml(vendor.contact_person || 'No contact person')}</div>
+                </div>
+            </div>
+            <div class="vendor-card-meta">
+                <span class="badge badge-amber">${escapeHtml(vendor.category)}</span>
+                <span class="badge ${vendor.is_active ? 'badge-green' : 'badge-grey'}">${vendor.is_active ? 'Active' : 'Inactive'}</span>
+                <span class="badge badge-blue">${escapeHtml(vendor.building_name || 'All buildings')}</span>
+                ${formatVendorCost(vendor) ? `<span class="badge badge-green">${escapeHtml(formatVendorCost(vendor))}</span>` : ''}
+            </div>
+            <div class="vendor-card-contacts">
+                ${vendor.phone ? `<a href="${phoneHref}">📞 ${escapeHtml(vendor.phone)}</a>` : '<span style="color:var(--grey-400);">No phone</span>'}
+                ${vendor.email ? `<a href="${mailHref}">✉️ ${escapeHtml(vendor.email)}</a>` : ''}
+                ${vendor.website ? `<a href="${escapeHtml(vendor.website)}" target="_blank" rel="noopener noreferrer">🔗 ${escapeHtml(websiteLabel)}</a>` : ''}
+            </div>
+            ${vendor.cost_notes ? `<p class="vendor-card-notes"><strong>Cost:</strong> ${escapeHtml(vendor.cost_notes)}</p>` : ''}
+            ${vendor.notes ? `<p class="vendor-card-notes">${escapeHtml(vendor.notes)}</p>` : ''}
+            <div class="vendor-card-actions">
+                <button class="btn btn-primary btn-sm btn-edit-vendor" data-id="${vendor.id}">Edit</button>
+                <button class="btn btn-danger btn-sm btn-delete-vendor" data-id="${vendor.id}" data-name="${escapeHtml(vendor.name)}">Delete</button>
+            </div>
+        </article>`;
+}
+
+async function renderAdminVendors() {
+    pageTitle.innerText = 'Vendors';
+    topbarActions.innerHTML = `<button class="btn btn-primary btn-sm" id="btn-add-vendor">+ Add Vendor</button>`;
+
+    const categoryFilter = document.getElementById('filter-vendor-category')?.value || '';
+    const searchQ = document.getElementById('filter-vendor-search')?.value || '';
+    const activeOnly = document.getElementById('filter-vendor-active')?.checked || false;
+    showLoading();
+
+    const params = new URLSearchParams();
+    if (categoryFilter) params.set('category', categoryFilter);
+    if (searchQ.trim()) params.set('q', searchQ.trim());
+    if (activeOnly) params.set('active', '1');
+
+    const result = await apiFetch(`/api/admin/vendors${params.toString() ? `?${params}` : ''}`);
+    const vendors = Array.isArray(result.data) ? result.data : [];
+    vendorsCache = vendors;
+    const categories = Array.isArray(result.categories) && result.categories.length
+        ? result.categories
+        : VENDOR_CATEGORIES;
+
+    const grouped = {};
+    categories.forEach((c) => { grouped[c] = []; });
+    vendors.forEach((v) => {
+        if (!grouped[v.category]) grouped[v.category] = [];
+        grouped[v.category].push(v);
+    });
+
+    const groupsHtml = categories
+        .filter((c) => (grouped[c] || []).length > 0)
+        .map((category) => {
+            const meta = vendorCategoryMeta(category);
+            const list = grouped[category];
+            return `
+                <section class="vendor-category-block">
+                    <div class="vendor-category-heading">
+                        <span class="vendor-icon" style="width:32px;height:32px;font-size:15px;">${meta.icon}</span>
+                        <h3>${escapeHtml(category)}</h3>
+                        <span class="count">${list.length}</span>
+                    </div>
+                    <div class="vendor-grid">
+                        ${list.map(renderVendorCard).join('')}
+                    </div>
+                </section>`;
+        })
+        .join('');
+
+    pageContent.innerHTML = `
+        <div class="vendor-toolbar">
+            <div class="vendor-search">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <path d="M20 20l-3.5-3.5" stroke-linecap="round"></path>
+                </svg>
+                <input type="search" id="filter-vendor-search" placeholder="Search vendors…" value="${escapeHtml(searchQ)}">
+            </div>
+            <select id="filter-vendor-category">
+                <option value="">All categories</option>
+                ${categories.map((c) => `<option value="${escapeHtml(c)}" ${c === categoryFilter ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+            </select>
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--grey-600);white-space:nowrap;">
+                <input type="checkbox" id="filter-vendor-active" ${activeOnly ? 'checked' : ''}>
+                Active only
+            </label>
+            <button class="btn btn-ghost btn-sm" id="btn-filter-vendors">Filter</button>
+        </div>
+        ${groupsHtml || `<div class="card"><div class="card-body"><div class="empty-state" style="padding:32px;"><h3>No vendors yet</h3><p>Add cleaning, plumbing, elevator, and other service providers here.</p></div></div></div>`}`;
+
+    document.getElementById('btn-add-vendor')?.addEventListener('click', () => openVendorModal(null));
+    document.getElementById('btn-filter-vendors')?.addEventListener('click', () => renderAdminVendors());
+    document.getElementById('filter-vendor-search')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') renderAdminVendors();
+    });
+    document.getElementById('filter-vendor-category')?.addEventListener('change', () => renderAdminVendors());
+    document.getElementById('filter-vendor-active')?.addEventListener('change', () => renderAdminVendors());
+
+    document.querySelectorAll('.btn-edit-vendor').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const vendor = (vendorsCache || []).find((v) => String(v.id) === String(btn.dataset.id));
+            if (vendor) openVendorModal(vendor);
+        });
+    });
+
+    document.querySelectorAll('.btn-delete-vendor').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            if (!confirm(`Delete vendor "${btn.dataset.name}"?`)) return;
+            try {
+                await apiFetch(`/api/admin/vendors/${btn.dataset.id}`, { method: 'DELETE' });
+                renderAdminVendors();
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+}
+
 async function renderAdminUsers() {
     pageTitle.innerText = 'Users';
     topbarActions.innerHTML = '';
@@ -779,6 +1024,60 @@ async function renderAdminUsers() {
     });
 }
 
+function formatVoteOptionCost(option) {
+    if (option.cost_amount === null || option.cost_amount === undefined || option.cost_amount === '') return 'No cost listed';
+    return `€${Number(option.cost_amount).toFixed(2)}${option.cost_unit ? ` ${option.cost_unit}` : ''}`;
+}
+
+function renderResidentVoteCard(vote) {
+    const isOpen = vote.status === 'open';
+    const optionsHtml = (vote.options || []).map((o) => {
+        const selected = String(vote.my_option_id) === String(o.id);
+        const pct = vote.total_votes ? Math.round((Number(o.vote_count) / vote.total_votes) * 100) : 0;
+        return `
+            <button type="button"
+                class="user-picker-row ${selected ? 'is-selected' : ''}"
+                data-vote-id="${vote.id}"
+                data-option-id="${o.id}"
+                ${isOpen ? '' : 'disabled'}
+                style="margin-bottom:6px;${isOpen ? '' : 'cursor:default;opacity:0.9;'}">
+                <span class="user-picker-avatar" aria-hidden="true">${vendorCategoryMeta(o.vendor_category || vote.category).icon}</span>
+                <span class="user-picker-meta">
+                    <span class="user-picker-name">${escapeHtml(o.label || o.vendor_name || 'Option')}</span>
+                    <span class="user-picker-email">${escapeHtml(o.vendor_category || '')}${o.vendor_category ? ' · ' : ''}${escapeHtml(formatVoteOptionCost(o))}</span>
+                    <span class="user-picker-chips">
+                        <span class="user-picker-chip">${o.vote_count || 0} vote${Number(o.vote_count) === 1 ? '' : 's'}${vote.total_votes ? ` · ${pct}%` : ''}</span>
+                    </span>
+                </span>
+                <span class="user-picker-check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                        <path d="M5 12l5 5L20 7" stroke-linecap="round" stroke-linejoin="round"></path>
+                    </svg>
+                </span>
+            </button>`;
+    }).join('');
+
+    return `
+        <div class="card" style="margin-bottom:16px;" data-resident-vote="${vote.id}">
+            <div class="card-header">
+                <span class="card-title">${escapeHtml(vote.title)}</span>
+                <span class="badge ${isOpen ? 'badge-green' : 'badge-grey'}">${escapeHtml(vote.status)}</span>
+            </div>
+            <div class="card-body">
+                <p style="font-size:12px;color:var(--grey-400);margin:0 0 10px;">
+                    ${escapeHtml(vote.building_name || '')}
+                    ${vote.category ? ` · ${escapeHtml(vote.category)}` : ''}
+                    ${vote.deadline ? ` · deadline ${new Date(vote.deadline).toLocaleString()}` : ''}
+                    · ${vote.total_votes || 0} total vote(s)
+                </p>
+                <div class="user-picker-list" style="max-height:none;background:transparent;border:none;padding:0;">
+                    ${optionsHtml || '<p class="empty-state" style="padding:12px;">No options</p>'}
+                </div>
+                ${isOpen ? '<p style="font-size:12px;color:var(--grey-400);margin:8px 0 0;">Tap an option to vote. You can change your vote until the poll closes.</p>' : ''}
+            </div>
+        </div>`;
+}
+
 async function renderOwnerExpenses() {
     pageTitle.innerText = 'Property Expenses';
     topbarActions.innerHTML = `
@@ -793,9 +1092,55 @@ async function renderOwnerExpenses() {
         </select>
         <button class="btn btn-primary btn-sm" id="btn-filter-expenses">Filter</button>`;
 
-    await loadExpenseList();
+    pageContent.innerHTML = `
+        <div id="resident-votes-wrap" style="max-width:700px;margin-bottom:20px;">
+            <div class="loading"><div class="spinner"></div> Loading votes...</div>
+        </div>
+        <div class="card" style="max-width:700px;">
+            <div class="card-header"><span class="card-title">Your Share</span></div>
+            <div class="card-body" id="expense-list" style="padding:8px;">
+                <div class="loading"><div class="spinner"></div> Loading...</div>
+            </div>
+        </div>`;
 
+    await Promise.all([loadResidentVotes(), loadExpenseList()]);
     document.getElementById('btn-filter-expenses')?.addEventListener('click', loadExpenseList);
+}
+
+async function loadResidentVotes() {
+    const wrap = document.getElementById('resident-votes-wrap');
+    if (!wrap) return;
+    try {
+        const votes = await apiFetch('/api/portal/votes');
+        if (!votes.length) {
+            wrap.innerHTML = `
+                <div class="card">
+                    <div class="card-header"><span class="card-title">Vendor votes</span></div>
+                    <div class="card-body"><p class="empty-state" style="padding:16px;">No vendor votes for your building yet.</p></div>
+                </div>`;
+            return;
+        }
+        const details = await Promise.all(votes.slice(0, 8).map((v) => apiFetch(`/api/portal/votes/${v.id}`)));
+        wrap.innerHTML = `<h3 style="margin:0 0 12px;font-size:15px;color:var(--navy);">Vendor options & votes</h3>` +
+            details.map(renderResidentVoteCard).join('');
+
+        wrap.querySelectorAll('button[data-option-id]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                if (btn.disabled) return;
+                try {
+                    await apiFetch(`/api/portal/votes/${btn.dataset.voteId}/ballot`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ option_id: Number(btn.dataset.optionId) })
+                    });
+                    await loadResidentVotes();
+                } catch (err) {
+                    alert(err.message);
+                }
+            });
+        });
+    } catch (err) {
+        wrap.innerHTML = `<div class="card"><div class="card-body"><p style="color:#991b1b;">${escapeHtml(err.message)}</p></div></div>`;
+    }
 }
 
 async function loadExpenseList() {
@@ -963,6 +1308,7 @@ async function renderAdminHome() {
     const buildings = s.buildings ?? 0;
     const apartments = s.apartments ?? 0;
     const residents = s.residents ?? 0;
+    const vendors = s.vendors ?? 0;
     const monthExpenses = Number(s.month_expenses ?? 0);
 
     pageContent.innerHTML = `
@@ -991,6 +1337,14 @@ async function renderAdminHome() {
                     <div class="stat-hint">View list</div>
                 </div>
             </div>
+            <div class="stat-card is-clickable" id="goto-vendors-card">
+                <div class="stat-icon amber">🧰</div>
+                <div class="stat-info">
+                    <div class="stat-value">${vendors}</div>
+                    <div class="stat-label">Active Vendors</div>
+                    <div class="stat-hint">Open Vendors</div>
+                </div>
+            </div>
             <div class="stat-card">
                 <div class="stat-icon red">💰</div>
                 <div class="stat-info">
@@ -1011,8 +1365,11 @@ async function renderAdminHome() {
         <div class="card">
             <div class="card-header"><span class="card-title">Quick Start</span></div>
             <div class="card-body">
-                <p style="font-size:14px;color:var(--grey-600);margin-bottom:12px;">Click a count above to see the full list. Manage buildings, apartments, owners, expenses, and payments from Buildings.</p>
-                <button class="btn btn-primary btn-sm" id="goto-buildings-secondary">Go to Buildings</button>
+                <p style="font-size:14px;color:var(--grey-600);margin-bottom:12px;">Click a count above to see the full list. Manage buildings, apartments, owners, expenses, payments, and vendors from the sidebar.</p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="btn btn-primary btn-sm" id="goto-buildings-secondary">Go to Buildings</button>
+                    <button class="btn btn-ghost btn-sm" id="goto-vendors-secondary">Go to Vendors</button>
+                </div>
             </div>
         </div>`;
 
@@ -1022,8 +1379,16 @@ async function renderAdminHome() {
         document.querySelector('.nav-item[data-view="admin-buildings"]')?.classList.add('active');
         switchDashboardView('admin');
     };
+    const goVendors = () => {
+        currentView = 'admin-vendors';
+        document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+        document.querySelector('.nav-item[data-view="admin-vendors"]')?.classList.add('active');
+        switchDashboardView('admin');
+    };
     document.getElementById('goto-buildings')?.addEventListener('click', goBuildings);
     document.getElementById('goto-buildings-secondary')?.addEventListener('click', goBuildings);
+    document.getElementById('goto-vendors-card')?.addEventListener('click', goVendors);
+    document.getElementById('goto-vendors-secondary')?.addEventListener('click', goVendors);
 
     document.querySelectorAll('[data-admin-list]').forEach((card) => {
         card.addEventListener('click', () => {
@@ -1322,14 +1687,89 @@ async function renderBuildingsList() {
     });
 }
 
+function addVoteOptionRow(prefill = {}) {
+    const wrap = document.getElementById('vote-options-list');
+    if (!wrap) return;
+    const row = document.createElement('div');
+    row.className = 'vote-option-row';
+    row.style.cssText = 'display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin-bottom:8px;align-items:end;';
+    const vendorOptions = voteBuildingVendors.map((v) => {
+        const costBit = formatVendorCost(v) ? ` — ${formatVendorCost(v)}` : '';
+        const selected = String(prefill.vendor_id || '') === String(v.id) ? ' selected' : '';
+        return `<option value="${v.id}" data-cost="${v.cost_amount ?? ''}" data-unit="${escapeHtml(v.cost_unit || '')}"${selected}>${escapeHtml(v.name)} (${escapeHtml(v.category)})${escapeHtml(costBit)}</option>`;
+    }).join('');
+    row.innerHTML = `
+        <div class="form-group" style="margin:0;">
+            <label>Vendor</label>
+            <select class="vote-opt-vendor">${vendorOptions || '<option value="">No vendors</option>'}</select>
+        </div>
+        <div class="form-group" style="margin:0;">
+            <label>Cost €</label>
+            <input type="number" class="vote-opt-cost" min="0" step="0.01" value="${prefill.cost_amount ?? ''}">
+        </div>
+        <div class="form-group" style="margin:0;">
+            <label>Unit</label>
+            <input type="text" class="vote-opt-unit" placeholder="per visit" value="${escapeHtml(prefill.cost_unit || '')}">
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm vote-opt-remove" title="Remove">×</button>`;
+    wrap.appendChild(row);
+
+    const vendorSelect = row.querySelector('.vote-opt-vendor');
+    const syncCost = () => {
+        const opt = vendorSelect.selectedOptions[0];
+        if (!opt) return;
+        if (row.querySelector('.vote-opt-cost').value === '') {
+            row.querySelector('.vote-opt-cost').value = opt.dataset.cost || '';
+        }
+        if (!row.querySelector('.vote-opt-unit').value) {
+            row.querySelector('.vote-opt-unit').value = opt.dataset.unit || '';
+        }
+    };
+    vendorSelect.addEventListener('change', () => {
+        const opt = vendorSelect.selectedOptions[0];
+        row.querySelector('.vote-opt-cost').value = opt?.dataset.cost || '';
+        row.querySelector('.vote-opt-unit').value = opt?.dataset.unit || '';
+    });
+    row.querySelector('.vote-opt-remove').addEventListener('click', () => row.remove());
+    if (!prefill.cost_amount && !prefill.cost_unit) syncCost();
+}
+
+async function openCreateVoteModal(buildingId, expenses = []) {
+    const vendorsResult = await apiFetch(`/api/admin/vendors?active=1`);
+    voteBuildingVendors = (vendorsResult.data || []).filter(
+        (v) => !v.building_id || String(v.building_id) === String(buildingId)
+    );
+    document.getElementById('input-vote-title').value = '';
+    document.getElementById('input-vote-deadline').value = '';
+    const catSelect = document.getElementById('input-vote-category');
+    catSelect.innerHTML = `<option value="">—</option>` + VENDOR_CATEGORIES
+        .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    const expenseSelect = document.getElementById('input-vote-expense');
+    expenseSelect.innerHTML = `<option value="">No linked expense</option>` + expenses.map((e) => {
+        const label = `${new Date(e.period).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} · ${e.category_name} · €${Number(e.amount).toFixed(2)}`;
+        return `<option value="${e.id}">${escapeHtml(label)}</option>`;
+    }).join('');
+    const list = document.getElementById('vote-options-list');
+    list.innerHTML = '';
+    addVoteOptionRow();
+    addVoteOptionRow();
+    openModal('modal-vendor-vote');
+}
+
 async function renderBuildingDetail(buildingId) {
-    const [building, apartments, expenses, payments, categories] = await Promise.all([
+    const [building, apartments, expenses, payments, categories, votes, vendorsResult] = await Promise.all([
         apiFetch(`/api/buildings/${buildingId}`),
         apiFetch(`/api/buildings/${buildingId}/apartments`),
         apiFetch(`/api/buildings/${buildingId}/expenses`),
         apiFetch(`/api/buildings/${buildingId}/payments`),
-        apiFetch('/api/expense-categories')
+        apiFetch('/api/expense-categories'),
+        apiFetch(`/api/admin/votes?building_id=${buildingId}`),
+        apiFetch('/api/admin/vendors?active=1')
     ]);
+
+    const buildingVendors = (vendorsResult.data || []).filter(
+        (v) => !v.building_id || String(v.building_id) === String(buildingId)
+    );
 
     selectedBuildingName = building.name;
     pageTitle.innerText = building.name;
@@ -1365,13 +1805,44 @@ async function renderBuildingDetail(buildingId) {
 
     let expenseRows = '';
     expenses.slice(0, 10).forEach(e => {
+        const vendorLabel = e.vendor_name
+            ? `${escapeHtml(e.vendor_name)} <span style="color:var(--grey-400);">· ${escapeHtml(e.vendor_category || '')}</span>`
+            : '<span class="badge badge-grey">No vendor</span>';
         expenseRows += `<tr>
             <td>${new Date(e.period).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</td>
             <td>${escapeHtml(e.category_name)}</td>
             <td>€${parseFloat(e.amount).toFixed(2)}</td>
+            <td>${vendorLabel}</td>
             <td>${escapeHtml(e.description || '—')}</td>
+            <td class="action-cell">
+                <select class="expense-vendor-select btn btn-ghost btn-sm" data-id="${e.id}" style="max-width:160px;padding:4px 8px;">
+                    <option value="">No vendor</option>
+                    ${buildingVendors.map((v) => `<option value="${v.id}" ${String(e.vendor_id) === String(v.id) ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}
+                </select>
+            </td>
         </tr>`;
     });
+
+    const voteRows = (votes || []).map((vote) => {
+        const statusBadge = vote.status === 'open' ? 'badge-green' : 'badge-grey';
+        return `<tr>
+            <td><strong>${escapeHtml(vote.title)}</strong>
+                ${vote.category ? `<div style="font-size:11px;color:var(--grey-400);">${escapeHtml(vote.category)}</div>` : ''}
+            </td>
+            <td><span class="badge ${statusBadge}">${escapeHtml(vote.status)}</span></td>
+            <td>${vote.total_votes || 0} / ${vote.option_count || 0} opts</td>
+            <td>${vote.deadline ? new Date(vote.deadline).toLocaleString() : '—'}</td>
+            <td class="action-cell">
+                <button class="btn btn-ghost btn-sm btn-view-vote" data-id="${vote.id}">Results</button>
+                ${vote.status === 'open' ? `<button class="btn btn-primary btn-sm btn-close-vote" data-id="${vote.id}">Close</button>` : ''}
+            </td>
+        </tr>`;
+    }).join('');
+
+    const vendorOptionsHtml = `<option value="">No vendor</option>` + buildingVendors.map((v) => {
+        const cost = formatVendorCost(v);
+        return `<option value="${v.id}" data-cost="${v.cost_amount ?? ''}">${escapeHtml(v.name)} · ${escapeHtml(v.category)}${cost ? ` (${escapeHtml(cost)})` : ''}</option>`;
+    }).join('');
 
     let paymentRows = '';
     payments.forEach(p => {
@@ -1429,20 +1900,32 @@ async function renderBuildingDetail(buildingId) {
                 <div class="card-header"><span class="card-title">Add Expense</span></div>
                 <div class="card-body">
                     <div class="form-group"><label>Category</label><select id="expense-category">${categoryOptions || '<option value="">No categories</option>'}</select></div>
+                    <div class="form-group"><label>Vendor (optional)</label><select id="expense-vendor">${vendorOptionsHtml}</select></div>
                     <div class="form-group"><label>Amount (€)</label><input type="number" id="expense-amount" min="0.01" step="0.01" placeholder="e.g. 500"></div>
                     <div class="form-group"><label>Period (month)</label><input type="month" id="expense-period" value="${periodDefault.slice(0, 7)}"></div>
                     <div class="form-group"><label>Description</label><input type="text" id="expense-desc" placeholder="e.g. Elevator maintenance"></div>
-                    <p style="font-size:12px;color:var(--grey-400);margin:0 0 12px;">Splits the amount across apartments by size (m²).</p>
+                    <p style="font-size:12px;color:var(--grey-400);margin:0 0 12px;">Splits the amount across apartments by size (m²). Choosing a vendor can fill amount from its cost.</p>
                     <button class="btn btn-primary btn-sm" id="btn-add-expense">Add Expense & Split to Units</button>
                 </div>
             </div>
         </div>
 
         <div class="card" style="margin-bottom:24px;">
+            <div class="card-header">
+                <span class="card-title">Vendor Votes</span>
+                <button class="btn btn-primary btn-sm" id="btn-open-vote">+ Open Vote</button>
+            </div>
+            <div class="card-body table-wrap">
+                <table><thead><tr><th>Title</th><th>Status</th><th>Votes</th><th>Deadline</th><th>Actions</th></tr></thead>
+                <tbody>${voteRows || '<tr><td colspan="5" style="text-align:center;color:var(--grey-400);">No vendor votes yet</td></tr>'}</tbody></table>
+            </div>
+        </div>
+
+        <div class="card" style="margin-bottom:24px;">
             <div class="card-header"><span class="card-title">Recent Expenses</span></div>
             <div class="card-body table-wrap">
-                <table><thead><tr><th>Period</th><th>Category</th><th>Amount</th><th>Description</th></tr></thead>
-                <tbody>${expenseRows || '<tr><td colspan="4" style="text-align:center;color:var(--grey-400);">No expenses yet</td></tr>'}</tbody></table>
+                <table><thead><tr><th>Period</th><th>Category</th><th>Amount</th><th>Vendor</th><th>Description</th><th>Assign</th></tr></thead>
+                <tbody>${expenseRows || '<tr><td colspan="6" style="text-align:center;color:var(--grey-400);">No expenses yet</td></tr>'}</tbody></table>
             </div>
         </div>
 
@@ -1483,8 +1966,70 @@ async function renderBuildingDetail(buildingId) {
         });
     });
 
+    document.getElementById('expense-vendor')?.addEventListener('change', (e) => {
+        const opt = e.target.selectedOptions[0];
+        const cost = opt?.dataset?.cost;
+        const amountInput = document.getElementById('expense-amount');
+        if (cost && amountInput && !amountInput.value) amountInput.value = cost;
+    });
+
+    document.getElementById('btn-open-vote')?.addEventListener('click', () => {
+        openCreateVoteModal(buildingId, expenses);
+    });
+
+    document.querySelectorAll('.expense-vendor-select').forEach((select) => {
+        select.addEventListener('change', async () => {
+            try {
+                await apiFetch(`/api/expenses/${select.dataset.id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ vendor_id: select.value || null })
+                });
+            } catch (err) {
+                alert(err.message);
+                renderBuildingDetail(buildingId);
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-view-vote').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            try {
+                const vote = await apiFetch(`/api/admin/votes/${btn.dataset.id}`);
+                const lines = (vote.options || []).map((o) =>
+                    `• ${o.label || o.vendor_name}: ${o.vote_count} vote(s)` +
+                    (o.cost_amount != null ? ` — €${Number(o.cost_amount).toFixed(2)}${o.cost_unit ? ' ' + o.cost_unit : ''}` : '')
+                ).join('\n');
+                alert(`${vote.title}\nStatus: ${vote.status}\nTotal: ${vote.total_votes}\n\n${lines || 'No options'}`);
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+
+    document.querySelectorAll('.btn-close-vote').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            try {
+                const vote = await apiFetch(`/api/admin/votes/${btn.dataset.id}`);
+                closingVoteId = vote.id;
+                document.getElementById('close-vote-summary').innerText =
+                    `${vote.title} — ${vote.total_votes} vote(s) cast`;
+                const select = document.getElementById('input-winning-option');
+                const sorted = [...(vote.options || [])].sort((a, b) => b.vote_count - a.vote_count);
+                select.innerHTML = sorted.map((o) =>
+                    `<option value="${o.id}">${escapeHtml(o.label || o.vendor_name)} (${o.vote_count} votes${o.cost_amount != null ? `, €${Number(o.cost_amount).toFixed(2)}` : ''})</option>`
+                ).join('');
+                document.getElementById('input-assign-winner-expense').checked = Boolean(vote.expense_id);
+                document.getElementById('input-assign-winner-expense').disabled = !vote.expense_id;
+                openModal('modal-close-vote');
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+
     document.getElementById('btn-add-expense')?.addEventListener('click', async () => {
         const category_id = document.getElementById('expense-category').value;
+        const vendor_id = document.getElementById('expense-vendor').value || null;
         const amount = document.getElementById('expense-amount').value;
         const period = document.getElementById('expense-period').value;
         const description = document.getElementById('expense-desc').value;
@@ -1493,7 +2038,7 @@ async function renderBuildingDetail(buildingId) {
         try {
             const result = await apiFetch(`/api/buildings/${buildingId}/expenses`, {
                 method: 'POST',
-                body: JSON.stringify({ category_id, amount, period, description })
+                body: JSON.stringify({ category_id, amount, period, description, vendor_id })
             });
             alert(result.message || 'Expense saved and split to units.');
             renderBuildingDetail(buildingId);
@@ -1561,6 +2106,7 @@ async function switchDashboardView(userRole) {
         if (userRole === 'admin') {
             if (currentView === 'admin-home') await renderAdminHome();
             else if (currentView === 'admin-buildings') await renderAdminBuildings();
+            else if (currentView === 'admin-vendors') await renderAdminVendors();
             else if (currentView === 'admin-users') await renderAdminUsers();
             else await renderAdminHome();
         } else {
@@ -1806,6 +2352,97 @@ document.getElementById('btn-save-user-email')?.addEventListener('click', async 
         });
         closeModal('modal-edit-user-email');
         renderAdminUsers();
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-add-vote-option')?.addEventListener('click', () => addVoteOptionRow());
+
+document.getElementById('btn-save-vote')?.addEventListener('click', async () => {
+    const title = document.getElementById('input-vote-title').value.trim();
+    const category = document.getElementById('input-vote-category').value || null;
+    const deadline = document.getElementById('input-vote-deadline').value || null;
+    const expense_id = document.getElementById('input-vote-expense').value || null;
+    const optionRows = [...document.querySelectorAll('#vote-options-list .vote-option-row')];
+    const options = optionRows.map((row) => ({
+        vendor_id: Number(row.querySelector('.vote-opt-vendor').value),
+        cost_amount: row.querySelector('.vote-opt-cost').value || null,
+        cost_unit: row.querySelector('.vote-opt-unit').value.trim() || null
+    })).filter((o) => o.vendor_id);
+    if (!title) return alert('Title is required.');
+    if (options.length < 2) return alert('Add at least two vendor options.');
+    if (!selectedBuildingId) return alert('No building selected.');
+    try {
+        await apiFetch('/api/admin/votes', {
+            method: 'POST',
+            body: JSON.stringify({
+                title,
+                category,
+                deadline,
+                expense_id,
+                building_id: selectedBuildingId,
+                options
+            })
+        });
+        closeModal('modal-vendor-vote');
+        renderBuildingDetail(selectedBuildingId);
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-confirm-close-vote')?.addEventListener('click', async () => {
+    if (!closingVoteId) return;
+    const winning_option_id = document.getElementById('input-winning-option').value || null;
+    const assign_to_expense = document.getElementById('input-assign-winner-expense').checked;
+    try {
+        await apiFetch(`/api/admin/votes/${closingVoteId}/close`, {
+            method: 'PUT',
+            body: JSON.stringify({ winning_option_id, assign_to_expense })
+        });
+        closeModal('modal-close-vote');
+        closingVoteId = null;
+        if (selectedBuildingId) renderBuildingDetail(selectedBuildingId);
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('btn-save-vendor')?.addEventListener('click', async () => {
+    const payload = {
+        name: document.getElementById('input-vendor-name').value.trim(),
+        category: document.getElementById('input-vendor-category').value,
+        building_id: document.getElementById('input-vendor-building').value || null,
+        contact_person: document.getElementById('input-vendor-contact').value.trim() || null,
+        phone: document.getElementById('input-vendor-phone').value.trim() || null,
+        email: document.getElementById('input-vendor-email').value.trim() || null,
+        website: document.getElementById('input-vendor-website').value.trim() || null,
+        cost_amount: document.getElementById('input-vendor-cost').value || null,
+        cost_unit: document.getElementById('input-vendor-cost-unit').value || null,
+        cost_notes: document.getElementById('input-vendor-cost-notes').value.trim() || null,
+        notes: document.getElementById('input-vendor-notes').value.trim() || null,
+        is_active: document.getElementById('input-vendor-active').checked
+    };
+    if (!payload.name) return alert('Company/name is required.');
+    if (!payload.category) return alert('Category is required.');
+    try {
+        if (editingVendorId) {
+            await apiFetch(`/api/admin/vendors/${editingVendorId}`, {
+                method: 'PUT',
+                body: JSON.stringify(payload)
+            });
+        } else {
+            await apiFetch('/api/admin/vendors', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+        }
+        closeModal('modal-vendor');
+        editingVendorId = null;
+        clearVendorForm();
+        if (currentView === 'admin-vendors') renderAdminVendors();
+        else if (currentView === 'admin-home') renderAdminHome();
     } catch (err) {
         alert(err.message);
     }

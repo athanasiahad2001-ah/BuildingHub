@@ -733,6 +733,168 @@
             margin-bottom: 4px;
         }
 
+        /* VENDORS */
+        .vendor-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 18px;
+            align-items: center;
+        }
+
+        .vendor-toolbar .vendor-search {
+            position: relative;
+            flex: 1;
+            min-width: 200px;
+        }
+
+        .vendor-toolbar .vendor-search svg {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 15px;
+            height: 15px;
+            color: var(--grey-400);
+            pointer-events: none;
+        }
+
+        .vendor-toolbar .vendor-search input,
+        .vendor-toolbar select {
+            width: 100%;
+            padding: 9px 12px 9px 36px;
+            border: 1.5px solid var(--grey-200);
+            border-radius: var(--radius);
+            font-size: 13.5px;
+            background: var(--white);
+            color: var(--grey-800);
+        }
+
+        .vendor-toolbar select {
+            padding-left: 12px;
+            min-width: 180px;
+            width: auto;
+        }
+
+        .vendor-category-block { margin-bottom: 22px; }
+
+        .vendor-category-heading {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .vendor-category-heading h3 {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--navy);
+        }
+
+        .vendor-category-heading .count {
+            font-size: 12px;
+            color: var(--grey-400);
+            font-weight: 500;
+        }
+
+        .vendor-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 12px;
+        }
+
+        .vendor-card {
+            background: var(--white);
+            border: 1.5px solid var(--grey-200);
+            border-radius: 10px;
+            padding: 16px;
+            box-shadow: var(--shadow);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+
+        .vendor-card:hover {
+            border-color: rgba(245,158,11,0.45);
+            box-shadow: var(--shadow-md);
+        }
+
+        .vendor-card.is-inactive {
+            opacity: 0.72;
+            background: var(--grey-50);
+        }
+
+        .vendor-card-top {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+        }
+
+        .vendor-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: rgba(15,39,68,0.08);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            flex-shrink: 0;
+        }
+
+        .vendor-card-title {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .vendor-card-title strong {
+            display: block;
+            font-size: 14px;
+            color: var(--navy);
+            line-height: 1.3;
+        }
+
+        .vendor-card-title .muted {
+            font-size: 12px;
+            color: var(--grey-400);
+            margin-top: 2px;
+        }
+
+        .vendor-card-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .vendor-card-contacts {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 13px;
+        }
+
+        .vendor-card-contacts a {
+            color: var(--navy-light);
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .vendor-card-contacts a:hover { color: var(--amber-dark); }
+
+        .vendor-card-notes {
+            font-size: 12.5px;
+            color: var(--grey-600);
+            line-height: 1.4;
+        }
+
+        .vendor-card-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: auto;
+            padding-top: 4px;
+        }
+
         /* EMPTY STATE */
         .empty-state {
             text-align: center;
@@ -1153,6 +1315,156 @@
     </div>
 </div>
 
-<script src="app.js?v=20261213-assign-picker-ui"></script>
+<!-- Vendor Modal -->
+<div class="modal-overlay" id="modal-vendor">
+    <div class="modal" style="max-width:560px;">
+        <div class="modal-header">
+            <h3 id="vendor-modal-title">Add Vendor</h3>
+            <button class="modal-close" data-close="modal-vendor">×</button>
+        </div>
+        <div class="modal-body" style="max-height:70vh;overflow-y:auto;">
+            <div class="form-group">
+                <label for="input-vendor-name">Company / name *</label>
+                <input type="text" id="input-vendor-name" placeholder="e.g. AquaClean Services">
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label for="input-vendor-category">Category *</label>
+                    <select id="input-vendor-category"></select>
+                </div>
+                <div class="form-group">
+                    <label for="input-vendor-building">Building</label>
+                    <select id="input-vendor-building">
+                        <option value="">All buildings</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="input-vendor-contact">Contact person</label>
+                <input type="text" id="input-vendor-contact" placeholder="e.g. Maria Ioannou">
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label for="input-vendor-phone">Phone</label>
+                    <input type="tel" id="input-vendor-phone" placeholder="+357...">
+                </div>
+                <div class="form-group">
+                    <label for="input-vendor-email">Email</label>
+                    <input type="email" id="input-vendor-email" placeholder="office@example.com">
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="input-vendor-website">Website (optional)</label>
+                <input type="url" id="input-vendor-website" placeholder="https://...">
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label for="input-vendor-cost">Cost / quote (€)</label>
+                    <input type="number" id="input-vendor-cost" min="0" step="0.01" placeholder="e.g. 120">
+                </div>
+                <div class="form-group">
+                    <label for="input-vendor-cost-unit">Cost unit</label>
+                    <select id="input-vendor-cost-unit">
+                        <option value="">—</option>
+                        <option value="per visit">per visit</option>
+                        <option value="per month">per month</option>
+                        <option value="per hour">per hour</option>
+                        <option value="fixed quote">fixed quote</option>
+                        <option value="other">other</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="input-vendor-cost-notes">Cost notes</label>
+                <input type="text" id="input-vendor-cost-notes" placeholder="e.g. includes materials, evenings only…">
+            </div>
+            <div class="form-group">
+                <label for="input-vendor-notes">Notes</label>
+                <textarea id="input-vendor-notes" rows="3" placeholder="Hours, contract details, preferred contact…"></textarea>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:400;cursor:pointer;margin:0;">
+                    <input type="checkbox" id="input-vendor-active" checked>
+                    Active vendor
+                </label>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-vendor">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-vendor">Save Vendor</button>
+        </div>
+    </div>
+</div>
+
+<!-- Vendor Vote Modal -->
+<div class="modal-overlay" id="modal-vendor-vote">
+    <div class="modal" style="max-width:620px;">
+        <div class="modal-header">
+            <h3 id="vote-modal-title">Open Vendor Vote</h3>
+            <button class="modal-close" data-close="modal-vendor-vote">×</button>
+        </div>
+        <div class="modal-body" style="max-height:70vh;overflow-y:auto;">
+            <div class="form-group">
+                <label for="input-vote-title">Title *</label>
+                <input type="text" id="input-vote-title" placeholder="e.g. Choose elevator maintenance vendor">
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                <div class="form-group">
+                    <label for="input-vote-category">Category</label>
+                    <select id="input-vote-category"></select>
+                </div>
+                <div class="form-group">
+                    <label for="input-vote-deadline">Deadline (optional)</label>
+                    <input type="datetime-local" id="input-vote-deadline">
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="input-vote-expense">Link expense (optional)</label>
+                <select id="input-vote-expense">
+                    <option value="">No linked expense</option>
+                </select>
+            </div>
+            <div class="form-group" style="margin-bottom:8px;">
+                <label>Vendor options * (pick at least 2)</label>
+                <p style="font-size:12px;color:var(--grey-400);margin:0 0 8px;">Costs default from each vendor and can be overridden for this vote.</p>
+                <div id="vote-options-list"></div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-add-vote-option" style="margin-top:8px;">+ Add option</button>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-vendor-vote">Cancel</button>
+            <button class="btn btn-primary" id="btn-save-vote">Open Vote</button>
+        </div>
+    </div>
+</div>
+
+<!-- Close Vote Modal -->
+<div class="modal-overlay" id="modal-close-vote">
+    <div class="modal">
+        <div class="modal-header">
+            <h3>Close Vote & Pick Winner</h3>
+            <button class="modal-close" data-close="modal-close-vote">×</button>
+        </div>
+        <div class="modal-body">
+            <p style="font-size:13px;color:var(--grey-600);margin-bottom:12px;" id="close-vote-summary">—</p>
+            <div class="form-group">
+                <label for="input-winning-option">Winning option</label>
+                <select id="input-winning-option"></select>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:400;cursor:pointer;margin:0;">
+                    <input type="checkbox" id="input-assign-winner-expense" checked>
+                    Assign winning vendor to linked expense (and use option cost as amount when set)
+                </label>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close="modal-close-vote">Cancel</button>
+            <button class="btn btn-primary" id="btn-confirm-close-vote">Close Vote</button>
+        </div>
+    </div>
+</div>
+
+<script src="app.js?v=20261213-vendors-votes"></script>
 </body>
 </html>

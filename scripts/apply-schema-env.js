@@ -41,11 +41,30 @@ function loadEnv(filePath) {
   try {
     const sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
     await pool.query(sql);
-    const col = await pool.query(
-      `SELECT column_name FROM information_schema.columns
-       WHERE table_name = 'apartments' AND column_name = 'owner_user_id'`
+    const checks = await pool.query(
+      `SELECT
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'apartments' AND column_name = 'owner_user_id'
+         ) AS apartments_owner,
+         EXISTS (
+           SELECT 1 FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = 'vendors'
+         ) AS vendors_table,
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'vendors' AND column_name = 'cost_amount'
+         ) AS vendor_cost,
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'expenses' AND column_name = 'vendor_id'
+         ) AS expense_vendor,
+         EXISTS (
+           SELECT 1 FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = 'vendor_votes'
+         ) AS votes_table`
     );
-    console.log(`Schema OK on ${envPath}. apartments.owner_user_id:`, col.rows[0] ? 'present' : 'MISSING');
+    console.log(`Schema OK on ${envPath}:`, checks.rows[0]);
   } catch (err) {
     console.error(`Schema apply failed for ${envPath}:`, err.message);
     process.exitCode = 1;

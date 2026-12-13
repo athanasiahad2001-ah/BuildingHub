@@ -639,7 +639,7 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
 
         // Admin dashboard summary
         if (req.user.role === 'admin') {
-            const [buildings, apartments, residents, monthExpenses] = await Promise.all([
+            const [buildings, apartments, residents, monthExpenses, vendors] = await Promise.all([
                 pool.query('SELECT COUNT(*)::int AS count FROM buildings'),
                 pool.query('SELECT COUNT(*)::int AS count FROM apartments'),
                 pool.query(`SELECT COUNT(*)::int AS count FROM users WHERE role = 'user'`),
@@ -647,7 +647,8 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
                     `SELECT COALESCE(SUM(amount), 0)::float AS total
                      FROM expenses
                      WHERE date_trunc('month', period) = date_trunc('month', CURRENT_DATE)`
-                )
+                ),
+                pool.query(`SELECT COUNT(*)::int AS count FROM vendors WHERE is_active = TRUE`)
             ]);
 
             return res.json({
@@ -655,7 +656,8 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
                     buildings: buildings.rows[0].count,
                     apartments: apartments.rows[0].count,
                     residents: residents.rows[0].count,
-                    month_expenses: monthExpenses.rows[0].total || 0
+                    month_expenses: monthExpenses.rows[0].total || 0,
+                    vendors: vendors.rows[0].count
                 }
             });
         }
@@ -717,6 +719,102 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
     } catch (err) {
         console.error("Home View Query Failure:", err.message);
         res.status(500).json({ error: "Failed to load dynamic database metrics." });
+    }
+});
+
+// Portal vendor votes (must be before /api/portal/:category)
+app.get('/api/portal/votes', verifyToken, async (req, res) => {
+    try {
+        if (req.user.role === 'admin') {
+            return res.status(403).json({ error: 'Use the admin votes endpoints.' });
+        }
+
+        const result = await pool.query(
+            `SELECT vv.id, vv.title, vv.category, vv.deadline, vv.status, vv.building_id,
+                    b.name AS building_name, vv.created_at, vv.closed_at,
+                    (SELECT COUNT(*)::int FROM vendor_vote_ballots vb WHERE vb.vote_id = vv.id) AS total_votes
+             FROM vendor_votes vv
+             JOIN buildings b ON b.id = vv.building_id
+             WHERE vv.building_id IN (
+                SELECT DISTINCT building_id FROM apartments WHERE owner_user_id = $1
+             )
+             ORDER BY
+                CASE WHEN vv.status = 'open' THEN 0 ELSE 1 END,
+                vv.created_at DESC`,
+            [req.user.userId]
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('Portal votes list error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.get('/api/portal/votes/:id', verifyToken, async (req, res) => {
+    try {
+        const voteId = Number(req.params.id);
+        const vote = await fetchVoteBundle(voteId, { currentUserId: req.user.userId });
+        if (!vote) return res.status(404).json({ error: 'Vote not found.' });
+
+        if (req.user.role !== 'admin') {
+            const allowed = await userBelongsToBuilding(req.user.userId, vote.building_id);
+            if (!allowed) return res.status(403).json({ error: 'You can only view votes for your building.' });
+        }
+        res.json(vote);
+    } catch (err) {
+        console.error('Portal vote detail error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/portal/votes/:id/ballot', verifyToken, async (req, res) => {
+    if (req.user.role === 'admin') {
+        return res.status(403).json({ error: 'Admins do not cast resident ballots.' });
+    }
+
+    const voteId = Number(req.params.id);
+    const optionId = Number(req.body.option_id);
+    if (!Number.isInteger(voteId) || voteId <= 0 || !Number.isInteger(optionId) || optionId <= 0) {
+        return res.status(400).json({ error: 'vote id and option_id are required.' });
+    }
+
+    try {
+        const voteResult = await pool.query('SELECT * FROM vendor_votes WHERE id = $1', [voteId]);
+        if (voteResult.rows.length === 0) return res.status(404).json({ error: 'Vote not found.' });
+        const vote = voteResult.rows[0];
+        if (vote.status !== 'open') {
+            return res.status(400).json({ error: 'This vote is closed.' });
+        }
+        if (vote.deadline && new Date(vote.deadline).getTime() < Date.now()) {
+            return res.status(400).json({ error: 'The voting deadline has passed.' });
+        }
+
+        const allowed = await userBelongsToBuilding(req.user.userId, vote.building_id);
+        if (!allowed) {
+            return res.status(403).json({ error: 'You can only vote in buildings where you have an apartment.' });
+        }
+
+        const option = await pool.query(
+            'SELECT id FROM vendor_vote_options WHERE id = $1 AND vote_id = $2',
+            [optionId, voteId]
+        );
+        if (option.rows.length === 0) {
+            return res.status(400).json({ error: 'Option not found on this vote.' });
+        }
+
+        await pool.query(
+            `INSERT INTO vendor_vote_ballots (vote_id, user_id, option_id)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (vote_id, user_id)
+             DO UPDATE SET option_id = EXCLUDED.option_id, updated_at = CURRENT_TIMESTAMP`,
+            [voteId, req.user.userId, optionId]
+        );
+
+        const updated = await fetchVoteBundle(voteId, { currentUserId: req.user.userId });
+        res.json(updated);
+    } catch (err) {
+        console.error('Cast ballot error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
     }
 });
 
@@ -1333,10 +1431,13 @@ app.get('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('admi
     const { buildingId } = req.params;
     try {
         const result = await pool.query(
-            `SELECT e.*, c.name AS category_name, u.username AS created_by_username
+            `SELECT e.*, c.name AS category_name, u.username AS created_by_username,
+                    v.name AS vendor_name, v.category AS vendor_category,
+                    v.cost_amount AS vendor_cost_amount, v.cost_unit AS vendor_cost_unit
              FROM expenses e
              JOIN expense_categories c ON e.category_id = c.id
              LEFT JOIN users u ON e.created_by = u.id
+             LEFT JOIN vendors v ON v.id = e.vendor_id
              WHERE e.building_id = $1
              ORDER BY e.period DESC, e.created_at DESC`,
             [buildingId]
@@ -1350,9 +1451,12 @@ app.get('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('admi
 
 app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('admin'), async (req, res) => {
     const { buildingId } = req.params;
-    const { category_id, amount, period, description } = req.body;
+    const { category_id, amount, period, description, vendor_id: bodyVendorId } = req.body;
     const normalizedPeriod = normalizePeriod(period);
     const expenseAmount = Number(amount);
+    const vendorId = bodyVendorId === '' || bodyVendorId === null || bodyVendorId === undefined
+        ? null
+        : Number(bodyVendorId);
 
     if (!category_id || !amount || !period) {
         return res.status(400).json({ error: 'category_id, amount, and period are required.' });
@@ -1362,6 +1466,9 @@ app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('adm
     }
     if (!Number.isFinite(expenseAmount) || expenseAmount <= 0) {
         return res.status(400).json({ error: 'Amount must be a positive number.' });
+    }
+    if (vendorId !== null && (!Number.isInteger(vendorId) || vendorId <= 0)) {
+        return res.status(400).json({ error: 'vendor_id must be a positive integer or empty.' });
     }
 
     const client = await pool.connect();
@@ -1374,6 +1481,19 @@ app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('adm
             return res.status(404).json({ error: 'Building not found.' });
         }
 
+        if (vendorId) {
+            const vendorCheck = await client.query(
+                `SELECT id FROM vendors
+                 WHERE id = $1 AND is_active = TRUE
+                   AND (building_id IS NULL OR building_id = $2)`,
+                [vendorId, buildingId]
+            );
+            if (vendorCheck.rows.length === 0) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Vendor not found for this building.' });
+            }
+        }
+
         const apartmentsResult = await client.query(
             'SELECT id, size_sqm FROM apartments WHERE building_id = $1 ORDER BY id',
             [buildingId]
@@ -1384,8 +1504,8 @@ app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('adm
         }
 
         const expenseResult = await client.query(
-            `INSERT INTO expenses (building_id, category_id, amount, period, description, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6)
+            `INSERT INTO expenses (building_id, category_id, amount, period, description, created_by, vendor_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              RETURNING *`,
             [
                 buildingId,
@@ -1393,7 +1513,8 @@ app.post('/api/buildings/:buildingId/expenses', verifyToken, authorizeRoles('adm
                 expenseAmount,
                 normalizedPeriod,
                 description || null,
-                req.user.userId
+                req.user.userId,
+                vendorId
             ]
         );
 
@@ -1502,6 +1623,593 @@ app.put('/api/payments/:id', verifyToken, authorizeRoles('admin'), async (req, r
     } catch (err) {
         console.error('Update payment error:', err.message);
         res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+// =====================
+// VENDORS (admin only)
+// =====================
+
+const VENDOR_CATEGORIES = [
+    'Cleaning',
+    'Plumber',
+    'Electrician',
+    'Mechanical/HVAC',
+    'Elevator',
+    'Gardening',
+    'Security',
+    'Pest control',
+    'Painting',
+    'General maintenance',
+    'Other'
+];
+
+function normalizeOptionalText(value, maxLen) {
+    if (value === undefined || value === null) return null;
+    const text = String(value).trim();
+    if (!text) return null;
+    return maxLen ? text.slice(0, maxLen) : text;
+}
+
+function normalizeVendorWebsite(value) {
+    const text = normalizeOptionalText(value, 255);
+    if (!text) return null;
+    if (/^https?:\/\//i.test(text)) return text;
+    return `https://${text}`;
+}
+
+function parseVendorCostAmount(value) {
+    if (value === undefined || value === null || value === '') return null;
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount < 0) return { error: 'Cost amount must be 0 or greater.' };
+    return { value: Math.round(amount * 100) / 100 };
+}
+
+function parseVendorPayload(body) {
+    const name = normalizeOptionalText(body.name, 150);
+    const category = normalizeOptionalText(body.category, 50);
+    const contactPerson = normalizeOptionalText(body.contact_person, 120);
+    const phone = normalizeOptionalText(body.phone, 40);
+    const emailRaw = normalizeOptionalText(body.email, 255);
+    const website = normalizeVendorWebsite(body.website);
+    const notes = normalizeOptionalText(body.notes, 4000);
+    const costUnit = normalizeOptionalText(body.cost_unit, 50);
+    const costNotes = normalizeOptionalText(body.cost_notes, 1000);
+    const costParsed = parseVendorCostAmount(body.cost_amount);
+    if (costParsed && costParsed.error) return { error: costParsed.error };
+    const buildingIdRaw = body.building_id;
+    const buildingId = buildingIdRaw === '' || buildingIdRaw === null || buildingIdRaw === undefined
+        ? null
+        : Number(buildingIdRaw);
+    const isActive = body.is_active === undefined ? true : Boolean(body.is_active);
+
+    if (!name) return { error: 'Company/name is required.' };
+    if (!category || !VENDOR_CATEGORIES.includes(category)) {
+        return { error: 'A valid vendor category is required.' };
+    }
+    if (emailRaw && !isValidEmail(emailRaw)) {
+        return { error: 'Email is not valid.' };
+    }
+    if (buildingId !== null && (!Number.isInteger(buildingId) || buildingId <= 0)) {
+        return { error: 'building_id must be a positive integer or empty for all buildings.' };
+    }
+
+    return {
+        data: {
+            name,
+            category,
+            contact_person: contactPerson,
+            phone,
+            email: emailRaw ? emailRaw.toLowerCase() : null,
+            website,
+            notes,
+            cost_amount: costParsed ? costParsed.value : null,
+            cost_unit: costUnit,
+            cost_notes: costNotes,
+            building_id: buildingId,
+            is_active: isActive
+        }
+    };
+}
+
+app.get('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    try {
+        const category = req.query.category ? String(req.query.category).trim() : '';
+        const q = req.query.q ? String(req.query.q).trim() : '';
+        const activeOnly = String(req.query.active || '') === '1';
+
+        const clauses = [];
+        const params = [];
+
+        if (category && VENDOR_CATEGORIES.includes(category)) {
+            params.push(category);
+            clauses.push(`v.category = $${params.length}`);
+        }
+        if (activeOnly) {
+            clauses.push('v.is_active = TRUE');
+        }
+        if (q) {
+            params.push(`%${q.toLowerCase()}%`);
+            clauses.push(`(
+                LOWER(v.name) LIKE $${params.length}
+                OR LOWER(COALESCE(v.contact_person, '')) LIKE $${params.length}
+                OR LOWER(COALESCE(v.email, '')) LIKE $${params.length}
+                OR LOWER(COALESCE(v.phone, '')) LIKE $${params.length}
+                OR LOWER(COALESCE(v.notes, '')) LIKE $${params.length}
+            )`);
+        }
+
+        const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+        const result = await pool.query(
+            `SELECT v.*, b.name AS building_name
+             FROM vendors v
+             LEFT JOIN buildings b ON b.id = v.building_id
+             ${where}
+             ORDER BY v.category ASC, LOWER(v.name) ASC`,
+            params
+        );
+        res.json({ categories: VENDOR_CATEGORIES, data: result.rows });
+    } catch (err) {
+        console.error('List vendors error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.post('/api/admin/vendors', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const parsed = parseVendorPayload(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const v = parsed.data;
+
+    try {
+        if (v.building_id) {
+            const building = await pool.query('SELECT id FROM buildings WHERE id = $1', [v.building_id]);
+            if (building.rows.length === 0) {
+                return res.status(400).json({ error: 'Building not found.' });
+            }
+        }
+
+        const result = await pool.query(
+            `INSERT INTO vendors (
+                name, category, contact_person, phone, email, website, notes,
+                cost_amount, cost_unit, cost_notes, building_id, is_active
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+             RETURNING *`,
+            [
+                v.name, v.category, v.contact_person, v.phone, v.email, v.website,
+                v.notes, v.cost_amount, v.cost_unit, v.cost_notes, v.building_id, v.is_active
+            ]
+        );
+
+        const full = await pool.query(
+            `SELECT v.*, b.name AS building_name
+             FROM vendors v
+             LEFT JOIN buildings b ON b.id = v.building_id
+             WHERE v.id = $1`,
+            [result.rows[0].id]
+        );
+        res.status(201).json(full.rows[0]);
+    } catch (err) {
+        console.error('Create vendor error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/admin/vendors/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Valid vendor id is required.' });
+    }
+
+    const parsed = parseVendorPayload(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const v = parsed.data;
+
+    try {
+        if (v.building_id) {
+            const building = await pool.query('SELECT id FROM buildings WHERE id = $1', [v.building_id]);
+            if (building.rows.length === 0) {
+                return res.status(400).json({ error: 'Building not found.' });
+            }
+        }
+
+        const result = await pool.query(
+            `UPDATE vendors SET
+                name = $1,
+                category = $2,
+                contact_person = $3,
+                phone = $4,
+                email = $5,
+                website = $6,
+                notes = $7,
+                cost_amount = $8,
+                cost_unit = $9,
+                cost_notes = $10,
+                building_id = $11,
+                is_active = $12,
+                updated_at = CURRENT_TIMESTAMP
+             WHERE id = $13
+             RETURNING *`,
+            [
+                v.name, v.category, v.contact_person, v.phone, v.email, v.website,
+                v.notes, v.cost_amount, v.cost_unit, v.cost_notes, v.building_id, v.is_active, id
+            ]
+        );
+
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Vendor not found.' });
+        }
+
+        const full = await pool.query(
+            `SELECT v.*, b.name AS building_name
+             FROM vendors v
+             LEFT JOIN buildings b ON b.id = v.building_id
+             WHERE v.id = $1`,
+            [id]
+        );
+        res.json(full.rows[0]);
+    } catch (err) {
+        console.error('Update vendor error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.delete('/api/admin/vendors/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Valid vendor id is required.' });
+    }
+
+    try {
+        const result = await pool.query('DELETE FROM vendors WHERE id = $1 RETURNING id, name', [id]);
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Vendor not found.' });
+        }
+        res.json({ message: `Vendor "${result.rows[0].name}" deleted.`, id: result.rows[0].id });
+    } catch (err) {
+        console.error('Delete vendor error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.put('/api/expenses/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Valid expense id is required.' });
+    }
+
+    const vendorIdRaw = req.body.vendor_id;
+    const vendorId = vendorIdRaw === '' || vendorIdRaw === null || vendorIdRaw === undefined
+        ? null
+        : Number(vendorIdRaw);
+    if (vendorId !== null && (!Number.isInteger(vendorId) || vendorId <= 0)) {
+        return res.status(400).json({ error: 'vendor_id must be a positive integer or empty.' });
+    }
+
+    try {
+        const existing = await pool.query('SELECT * FROM expenses WHERE id = $1', [id]);
+        if (existing.rows.length === 0) {
+            return res.status(404).json({ error: 'Expense not found.' });
+        }
+
+        if (vendorId) {
+            const vendorCheck = await pool.query(
+                `SELECT id FROM vendors
+                 WHERE id = $1
+                   AND (building_id IS NULL OR building_id = $2)`,
+                [vendorId, existing.rows[0].building_id]
+            );
+            if (vendorCheck.rows.length === 0) {
+                return res.status(400).json({ error: 'Vendor not found for this building.' });
+            }
+        }
+
+        const result = await pool.query(
+            `UPDATE expenses SET vendor_id = $1
+             WHERE id = $2
+             RETURNING *`,
+            [vendorId, id]
+        );
+
+        const full = await pool.query(
+            `SELECT e.*, c.name AS category_name,
+                    v.name AS vendor_name, v.category AS vendor_category
+             FROM expenses e
+             JOIN expense_categories c ON e.category_id = c.id
+             LEFT JOIN vendors v ON v.id = e.vendor_id
+             WHERE e.id = $1`,
+            [result.rows[0].id]
+        );
+        res.json(full.rows[0]);
+    } catch (err) {
+        console.error('Update expense error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+// =====================
+// VENDOR VOTES
+// =====================
+
+async function userBelongsToBuilding(userId, buildingId) {
+    const result = await pool.query(
+        `SELECT 1 FROM apartments WHERE owner_user_id = $1 AND building_id = $2 LIMIT 1`,
+        [userId, buildingId]
+    );
+    return result.rows.length > 0;
+}
+
+async function fetchVoteBundle(voteId, { includeBallots = false, currentUserId = null } = {}) {
+    const voteResult = await pool.query(
+        `SELECT vv.*, b.name AS building_name, e.description AS expense_description, e.amount AS expense_amount
+         FROM vendor_votes vv
+         JOIN buildings b ON b.id = vv.building_id
+         LEFT JOIN expenses e ON e.id = vv.expense_id
+         WHERE vv.id = $1`,
+        [voteId]
+    );
+    if (voteResult.rows.length === 0) return null;
+    const vote = voteResult.rows[0];
+
+    const optionsResult = await pool.query(
+        `SELECT o.*,
+                v.name AS vendor_name,
+                v.category AS vendor_category,
+                COALESCE(counts.vote_count, 0)::int AS vote_count
+         FROM vendor_vote_options o
+         LEFT JOIN vendors v ON v.id = o.vendor_id
+         LEFT JOIN (
+            SELECT option_id, COUNT(*)::int AS vote_count
+            FROM vendor_vote_ballots
+            WHERE vote_id = $1
+            GROUP BY option_id
+         ) counts ON counts.option_id = o.id
+         WHERE o.vote_id = $1
+         ORDER BY o.sort_order ASC, o.id ASC`,
+        [voteId]
+    );
+
+    let myOptionId = null;
+    if (currentUserId) {
+        const mine = await pool.query(
+            'SELECT option_id FROM vendor_vote_ballots WHERE vote_id = $1 AND user_id = $2',
+            [voteId, currentUserId]
+        );
+        myOptionId = mine.rows[0]?.option_id || null;
+    }
+
+    let ballots = undefined;
+    if (includeBallots) {
+        const ballotsResult = await pool.query(
+            `SELECT vb.user_id, u.username, u.full_name, vb.option_id, vb.updated_at
+             FROM vendor_vote_ballots vb
+             JOIN users u ON u.id = vb.user_id
+             WHERE vb.vote_id = $1
+             ORDER BY vb.updated_at DESC`,
+            [voteId]
+        );
+        ballots = ballotsResult.rows;
+    }
+
+    const totalVotes = optionsResult.rows.reduce((sum, row) => sum + Number(row.vote_count || 0), 0);
+    return {
+        ...vote,
+        options: optionsResult.rows,
+        total_votes: totalVotes,
+        my_option_id: myOptionId,
+        ballots
+    };
+}
+
+app.get('/api/admin/votes', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const buildingId = req.query.building_id ? Number(req.query.building_id) : null;
+    try {
+        const params = [];
+        let where = '';
+        if (buildingId) {
+            params.push(buildingId);
+            where = `WHERE vv.building_id = $1`;
+        }
+        const result = await pool.query(
+            `SELECT vv.*, b.name AS building_name,
+                    (SELECT COUNT(*)::int FROM vendor_vote_ballots vb WHERE vb.vote_id = vv.id) AS total_votes,
+                    (SELECT COUNT(*)::int FROM vendor_vote_options vo WHERE vo.vote_id = vv.id) AS option_count
+             FROM vendor_votes vv
+             JOIN buildings b ON b.id = vv.building_id
+             ${where}
+             ORDER BY vv.created_at DESC`,
+            params
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('List votes error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.get('/api/admin/votes/:id', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    try {
+        const vote = await fetchVoteBundle(Number(req.params.id), { includeBallots: true });
+        if (!vote) return res.status(404).json({ error: 'Vote not found.' });
+        res.json(vote);
+    } catch (err) {
+        console.error('Get vote error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.post('/api/admin/votes', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const title = normalizeOptionalText(req.body.title, 200);
+    const category = normalizeOptionalText(req.body.category, 50);
+    const buildingId = Number(req.body.building_id);
+    const expenseIdRaw = req.body.expense_id;
+    const expenseId = expenseIdRaw === '' || expenseIdRaw === null || expenseIdRaw === undefined
+        ? null
+        : Number(expenseIdRaw);
+    const deadlineRaw = normalizeOptionalText(req.body.deadline, 40);
+    const deadline = deadlineRaw ? new Date(deadlineRaw) : null;
+    const options = Array.isArray(req.body.options) ? req.body.options : [];
+
+    if (!title) return res.status(400).json({ error: 'Title is required.' });
+    if (!Number.isInteger(buildingId) || buildingId <= 0) {
+        return res.status(400).json({ error: 'building_id is required.' });
+    }
+    if (deadlineRaw && Number.isNaN(deadline.getTime())) {
+        return res.status(400).json({ error: 'Invalid deadline.' });
+    }
+    if (options.length < 2) {
+        return res.status(400).json({ error: 'Add at least two vendor options.' });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const building = await client.query('SELECT id FROM buildings WHERE id = $1', [buildingId]);
+        if (building.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Building not found.' });
+        }
+
+        if (expenseId) {
+            const expense = await client.query(
+                'SELECT id FROM expenses WHERE id = $1 AND building_id = $2',
+                [expenseId, buildingId]
+            );
+            if (expense.rows.length === 0) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Expense not found in this building.' });
+            }
+        }
+
+        const voteInsert = await client.query(
+            `INSERT INTO vendor_votes (building_id, expense_id, title, category, deadline, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             RETURNING *`,
+            [buildingId, expenseId, title, category, deadline, req.user.userId]
+        );
+        const voteId = voteInsert.rows[0].id;
+
+        for (let i = 0; i < options.length; i++) {
+            const opt = options[i];
+            const vendorId = Number(opt.vendor_id);
+            if (!Number.isInteger(vendorId) || vendorId <= 0) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Each option needs a vendor_id.' });
+            }
+            const vendor = await client.query(
+                `SELECT id, name, cost_amount, cost_unit, cost_notes
+                 FROM vendors
+                 WHERE id = $1 AND (building_id IS NULL OR building_id = $2)`,
+                [vendorId, buildingId]
+            );
+            if (vendor.rows.length === 0) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: `Vendor ${vendorId} is not available for this building.` });
+            }
+
+            const costParsed = parseVendorCostAmount(
+                opt.cost_amount !== undefined && opt.cost_amount !== null && opt.cost_amount !== ''
+                    ? opt.cost_amount
+                    : vendor.rows[0].cost_amount
+            );
+            if (costParsed && costParsed.error) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: costParsed.error });
+            }
+
+            await client.query(
+                `INSERT INTO vendor_vote_options (
+                    vote_id, vendor_id, label, cost_amount, cost_unit, cost_notes, sort_order
+                 ) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+                [
+                    voteId,
+                    vendorId,
+                    normalizeOptionalText(opt.label, 150) || vendor.rows[0].name,
+                    costParsed ? costParsed.value : null,
+                    normalizeOptionalText(opt.cost_unit, 50) || vendor.rows[0].cost_unit,
+                    normalizeOptionalText(opt.cost_notes, 1000) || vendor.rows[0].cost_notes,
+                    i
+                ]
+            );
+        }
+
+        await client.query('COMMIT');
+        const vote = await fetchVoteBundle(voteId, { includeBallots: true });
+        res.status(201).json(vote);
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('Create vote error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.put('/api/admin/votes/:id/close', verifyToken, authorizeRoles('admin'), async (req, res) => {
+    const voteId = Number(req.params.id);
+    const winningOptionId = req.body.winning_option_id === '' || req.body.winning_option_id == null
+        ? null
+        : Number(req.body.winning_option_id);
+    const assignToExpense = Boolean(req.body.assign_to_expense);
+
+    if (!Number.isInteger(voteId) || voteId <= 0) {
+        return res.status(400).json({ error: 'Valid vote id is required.' });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const voteResult = await client.query('SELECT * FROM vendor_votes WHERE id = $1 FOR UPDATE', [voteId]);
+        if (voteResult.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Vote not found.' });
+        }
+        const vote = voteResult.rows[0];
+        if (vote.status === 'closed') {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'Vote is already closed.' });
+        }
+
+        let winningVendorId = null;
+        if (winningOptionId) {
+            const option = await client.query(
+                'SELECT * FROM vendor_vote_options WHERE id = $1 AND vote_id = $2',
+                [winningOptionId, voteId]
+            );
+            if (option.rows.length === 0) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Winning option not found on this vote.' });
+            }
+            winningVendorId = option.rows[0].vendor_id;
+
+            if (assignToExpense && vote.expense_id && winningVendorId) {
+                await client.query(
+                    `UPDATE expenses
+                     SET vendor_id = $1,
+                         amount = COALESCE($2, amount)
+                     WHERE id = $3`,
+                    [winningVendorId, option.rows[0].cost_amount, vote.expense_id]
+                );
+            }
+        }
+
+        await client.query(
+            `UPDATE vendor_votes
+             SET status = 'closed',
+                 winning_option_id = $1,
+                 closed_at = CURRENT_TIMESTAMP
+             WHERE id = $2`,
+            [winningOptionId, voteId]
+        );
+
+        await client.query('COMMIT');
+        const closed = await fetchVoteBundle(voteId, { includeBallots: true });
+        res.json(closed);
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('Close vote error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    } finally {
+        client.release();
     }
 });
 

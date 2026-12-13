@@ -123,3 +123,93 @@ CREATE TABLE IF NOT EXISTS messages (
     content TEXT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS vendors (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    category VARCHAR(50) NOT NULL,
+    contact_person VARCHAR(120),
+    phone VARCHAR(40),
+    email VARCHAR(255),
+    website VARCHAR(255),
+    notes TEXT,
+    building_id INTEGER REFERENCES buildings(id) ON DELETE SET NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT vendors_category_check CHECK (category IN (
+        'Cleaning',
+        'Plumber',
+        'Electrician',
+        'Mechanical/HVAC',
+        'Elevator',
+        'Gardening',
+        'Security',
+        'Pest control',
+        'Painting',
+        'General maintenance',
+        'Other'
+    ))
+);
+
+ALTER TABLE vendors ADD COLUMN IF NOT EXISTS cost_amount NUMERIC(10,2);
+ALTER TABLE vendors ADD COLUMN IF NOT EXISTS cost_unit VARCHAR(50);
+ALTER TABLE vendors ADD COLUMN IF NOT EXISTS cost_notes TEXT;
+
+CREATE INDEX IF NOT EXISTS vendors_category_idx ON vendors (category);
+CREATE INDEX IF NOT EXISTS vendors_building_id_idx ON vendors (building_id);
+CREATE INDEX IF NOT EXISTS vendors_is_active_idx ON vendors (is_active);
+
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS vendor_id INTEGER REFERENCES vendors(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS expenses_vendor_id_idx ON expenses (vendor_id);
+
+CREATE TABLE IF NOT EXISTS vendor_votes (
+    id SERIAL PRIMARY KEY,
+    building_id INTEGER NOT NULL REFERENCES buildings(id) ON DELETE CASCADE,
+    expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+    title VARCHAR(200) NOT NULL,
+    category VARCHAR(50),
+    deadline TIMESTAMP,
+    status VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+    winning_option_id INTEGER,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    closed_at TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vendor_vote_options (
+    id SERIAL PRIMARY KEY,
+    vote_id INTEGER NOT NULL REFERENCES vendor_votes(id) ON DELETE CASCADE,
+    vendor_id INTEGER REFERENCES vendors(id) ON DELETE SET NULL,
+    label VARCHAR(150),
+    cost_amount NUMERIC(10,2),
+    cost_unit VARCHAR(50),
+    cost_notes TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'vendor_votes_winning_option_id_fkey'
+    ) THEN
+        ALTER TABLE vendor_votes
+            ADD CONSTRAINT vendor_votes_winning_option_id_fkey
+            FOREIGN KEY (winning_option_id) REFERENCES vendor_vote_options(id) ON DELETE SET NULL;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS vendor_vote_ballots (
+    id SERIAL PRIMARY KEY,
+    vote_id INTEGER NOT NULL REFERENCES vendor_votes(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    option_id INTEGER NOT NULL REFERENCES vendor_vote_options(id) ON DELETE CASCADE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (vote_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS vendor_votes_building_id_idx ON vendor_votes (building_id);
+CREATE INDEX IF NOT EXISTS vendor_votes_status_idx ON vendor_votes (status);
+CREATE INDEX IF NOT EXISTS vendor_vote_options_vote_id_idx ON vendor_vote_options (vote_id);
+CREATE INDEX IF NOT EXISTS vendor_vote_ballots_vote_id_idx ON vendor_vote_ballots (vote_id);
