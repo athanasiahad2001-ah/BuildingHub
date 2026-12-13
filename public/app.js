@@ -1311,10 +1311,84 @@ async function renderOwnerNews() {
         </div>`;
 }
 
+function renderCommunityProposalCard(msg) {
+    const time = new Date(msg.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const author = msg.full_name || msg.username;
+    const vote = msg.vote;
+
+    let votingHtml = '';
+    if (vote && Array.isArray(vote.options)) {
+        const isOpen = vote.status === 'open';
+        votingHtml = `
+            <div style="margin-top:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    <strong style="font-size:12px;color:var(--navy);">Vendor vote</strong>
+                    <span class="badge ${isOpen ? 'badge-green' : 'badge-grey'}">${escapeHtml(vote.status)}</span>
+                </div>
+                <div class="user-picker-list" style="max-height:none;background:transparent;border:none;padding:0;">
+                    ${vote.options.map((o) => {
+                        const selected = String(vote.my_option_id) === String(o.id);
+                        const pct = vote.total_votes ? Math.round((Number(o.vote_count) / vote.total_votes) * 100) : 0;
+                        return `
+                            <button type="button"
+                                class="user-picker-row ${selected ? 'is-selected' : ''}"
+                                data-community-vendor-vote="${vote.id}"
+                                data-option-id="${o.id}"
+                                ${isOpen ? '' : 'disabled'}
+                                style="margin-bottom:6px;${isOpen ? '' : 'cursor:default;opacity:0.9;'}">
+                                <span class="user-picker-avatar">${vendorCategoryMeta(o.vendor_category || msg.proposal_category).icon}</span>
+                                <span class="user-picker-meta">
+                                    <span class="user-picker-name">${escapeHtml(o.label || o.vendor_name || 'Option')}</span>
+                                    <span class="user-picker-email">${escapeHtml(formatVoteOptionCost(o))} · ${o.vote_count || 0} vote(s)${vote.total_votes ? ` (${pct}%)` : ''}</span>
+                                </span>
+                                <span class="user-picker-check" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                                        <path d="M5 12l5 5L20 7" stroke-linecap="round" stroke-linejoin="round"></path>
+                                    </svg>
+                                </span>
+                            </button>`;
+                    }).join('')}
+                </div>
+                ${isOpen ? '<p style="font-size:12px;color:var(--grey-400);margin:6px 0 0;">Tap a vendor to vote. You can change your vote until the poll closes.</p>' : ''}
+            </div>`;
+    } else {
+        const supportSelected = msg.my_proposal_choice === 'support';
+        const opposeSelected = msg.my_proposal_choice === 'oppose';
+        votingHtml = `
+            <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <button type="button" class="btn ${supportSelected ? 'btn-primary' : 'btn-ghost'} btn-sm btn-proposal-choice" data-proposal-id="${msg.id}" data-choice="support">
+                    Support (${msg.support_count || 0})
+                </button>
+                <button type="button" class="btn ${opposeSelected ? 'btn-primary' : 'btn-ghost'} btn-sm btn-proposal-choice" data-proposal-id="${msg.id}" data-choice="oppose">
+                    Oppose (${msg.oppose_count || 0})
+                </button>
+                <span style="font-size:12px;color:var(--grey-400);">Neighbors can change their vote anytime.</span>
+            </div>`;
+    }
+
+    return `
+        <article style="padding:14px 16px;border-bottom:1px solid var(--grey-100);background:#fffbeb;">
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                <div>
+                    <span class="badge badge-amber">Change proposal</span>
+                    ${msg.proposal_category ? `<span class="badge badge-blue">${escapeHtml(msg.proposal_category)}</span>` : ''}
+                </div>
+                <span style="font-size:11px;color:var(--grey-400);">${time}</span>
+            </div>
+            <strong style="display:block;font-size:14px;color:var(--navy);margin-bottom:4px;">${escapeHtml(msg.proposal_title || 'Proposal')}</strong>
+            <div style="font-size:12px;color:var(--grey-400);margin-bottom:6px;">by ${escapeHtml(author)}</div>
+            <p style="font-size:14px;margin:0;color:var(--grey-800);">${escapeHtml(msg.content)}</p>
+            ${votingHtml}
+        </article>`;
+}
+
 async function renderCommunity(buildingId) {
     pageTitle.innerText = 'Community Board';
-    const result = await apiFetch('/api/portal/community');
+    topbarActions.innerHTML = '';
+    const url = buildingId ? `/api/portal/community?building_id=${buildingId}` : '/api/portal/community';
+    const result = await apiFetch(url);
     const bid = buildingId || result.buildingId;
+    const buildings = Array.isArray(result.buildings) ? result.buildings : [];
 
     if (!bid) {
         pageContent.innerHTML = `<p class="empty-state">No building assigned. Contact your admin.</p>`;
@@ -1322,46 +1396,200 @@ async function renderCommunity(buildingId) {
     }
 
     let messagesHtml = '';
-    (result.data || []).forEach(msg => {
+    (result.data || []).forEach((msg) => {
+        if (msg.message_type === 'proposal') {
+            messagesHtml += renderCommunityProposalCard(msg);
+            return;
+        }
         const time = new Date(msg.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const author = msg.full_name || msg.username;
         messagesHtml += `
             <div style="padding:12px 16px;border-bottom:1px solid var(--grey-100);">
                 <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
-                    <strong style="font-size:13px;color:var(--navy);">${msg.username}</strong>
+                    <strong style="font-size:13px;color:var(--navy);">${escapeHtml(author)}</strong>
                     <span style="font-size:11px;color:var(--grey-400);">${time}</span>
                 </div>
                 <p style="font-size:14px;margin:0;color:var(--grey-800);">${escapeHtml(msg.content)}</p>
             </div>`;
     });
-    if (!messagesHtml) messagesHtml = '<p style="padding:20px;color:var(--grey-400);text-align:center;">No messages yet. Start the conversation!</p>';
+    if (!messagesHtml) {
+        messagesHtml = '<p style="padding:20px;color:var(--grey-400);text-align:center;">No posts yet. Say hello or suggest a building change!</p>';
+    }
+
+    const buildingSwitcher = buildings.length > 1
+        ? `<select id="community-building" class="btn btn-ghost btn-sm" style="padding:6px 10px;">
+                ${buildings.map((b) => `<option value="${b.id}" ${String(b.id) === String(bid) ? 'selected' : ''}>${escapeHtml(b.name)}</option>`).join('')}
+           </select>`
+        : '';
 
     pageContent.innerHTML = `
-        <div class="card" style="max-width:700px;">
+        <div class="card" style="max-width:760px;margin-bottom:16px;">
             <div class="card-header">
-                <span class="card-title">${result.buildingName || 'Building'} Community</span>
+                <span class="card-title">${escapeHtml(result.buildingName || 'Building')} Community</span>
+                ${buildingSwitcher}
             </div>
-            <div id="messages-list" style="max-height:400px;overflow-y:auto;">${messagesHtml}</div>
-            <div class="card-body" style="border-top:1px solid var(--grey-100);">
-                <div class="form-group" style="margin-bottom:10px;">
-                    <textarea id="new-message" rows="2" placeholder="Write a message to your neighbors..." style="resize:vertical;"></textarea>
+            <div class="card-body" style="border-bottom:1px solid var(--grey-100);">
+                <div style="display:flex;gap:8px;margin-bottom:12px;">
+                    <button type="button" class="btn btn-primary btn-sm" id="composer-mode-chat">Message</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="composer-mode-proposal">Suggest a change</button>
                 </div>
-                <button class="btn btn-primary btn-sm" id="btn-send-message">Send Message</button>
+
+                <div id="composer-chat">
+                    <div class="form-group" style="margin-bottom:10px;">
+                        <textarea id="new-message" rows="2" placeholder="Write a message to your neighbors..." style="resize:vertical;"></textarea>
+                    </div>
+                    <button class="btn btn-primary btn-sm" id="btn-send-message">Send Message</button>
+                </div>
+
+                <div id="composer-proposal" style="display:none;">
+                    <p style="font-size:12px;color:var(--grey-400);margin:0 0 10px;">
+                        Suggest something to change or add (for example, switch the cleaning vendor). Neighbors can vote here.
+                    </p>
+                    <div class="form-group">
+                        <label for="proposal-title">What should change? *</label>
+                        <input type="text" id="proposal-title" placeholder="e.g. Change the cleaning vendor">
+                    </div>
+                    <div class="form-group">
+                        <label for="proposal-details">Details</label>
+                        <textarea id="proposal-details" rows="2" placeholder="Why this matters, timing, preferences…" style="resize:vertical;"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="proposal-category">Category (optional)</label>
+                        <select id="proposal-category">
+                            <option value="">General building change</option>
+                            ${VENDOR_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group" id="proposal-vendors-wrap" style="display:none;">
+                        <label>Vendor options for the vote</label>
+                        <p style="font-size:12px;color:var(--grey-400);margin:0 0 8px;">Check at least two vendors to open a live vote. Leave empty for Support / Oppose only.</p>
+                        <div id="proposal-vendors" class="vendor-buildings-grid" style="border:1.5px solid var(--grey-200);border-radius:8px;padding:10px;"></div>
+                    </div>
+                    <button class="btn btn-primary btn-sm" id="btn-send-proposal">Post proposal</button>
+                </div>
             </div>
+            <div id="messages-list" style="max-height:520px;overflow-y:auto;">${messagesHtml}</div>
         </div>`;
 
-    document.getElementById('btn-send-message').addEventListener('click', async () => {
+    const setComposerMode = (mode) => {
+        const chat = document.getElementById('composer-chat');
+        const proposal = document.getElementById('composer-proposal');
+        const chatBtn = document.getElementById('composer-mode-chat');
+        const proposalBtn = document.getElementById('composer-mode-proposal');
+        const isProposal = mode === 'proposal';
+        chat.style.display = isProposal ? 'none' : 'block';
+        proposal.style.display = isProposal ? 'block' : 'none';
+        chatBtn.className = `btn ${isProposal ? 'btn-ghost' : 'btn-primary'} btn-sm`;
+        proposalBtn.className = `btn ${isProposal ? 'btn-primary' : 'btn-ghost'} btn-sm`;
+    };
+
+    document.getElementById('composer-mode-chat')?.addEventListener('click', () => setComposerMode('chat'));
+    document.getElementById('composer-mode-proposal')?.addEventListener('click', () => setComposerMode('proposal'));
+
+    document.getElementById('community-building')?.addEventListener('change', (e) => {
+        renderCommunity(Number(e.target.value));
+    });
+
+    const loadProposalVendors = async () => {
+        const category = document.getElementById('proposal-category')?.value || '';
+        const wrap = document.getElementById('proposal-vendors-wrap');
+        const list = document.getElementById('proposal-vendors');
+        if (!wrap || !list) return;
+        if (!category) {
+            wrap.style.display = 'none';
+            list.innerHTML = '';
+            return;
+        }
+        wrap.style.display = 'block';
+        list.innerHTML = `<p style="font-size:13px;color:var(--grey-400);margin:0;">Loading vendors…</p>`;
+        try {
+            // Residents can't call admin vendors API — use portal votes' building vendors via a lightweight approach:
+            // Fetch community again won't help. Add a portal vendors read endpoint usage:
+            const vendors = await apiFetch(`/api/portal/vendors?building_id=${bid}${category ? `&category=${encodeURIComponent(category)}` : ''}`);
+            const rows = Array.isArray(vendors.data) ? vendors.data : [];
+            if (!rows.length) {
+                list.innerHTML = `<p style="font-size:13px;color:var(--grey-400);margin:0;">No active vendors in this category for your building yet.</p>`;
+                return;
+            }
+            list.innerHTML = rows.map((v) => {
+                const cost = formatVendorCost(v);
+                return `
+                    <label>
+                        <input type="checkbox" data-proposal-vendor value="${v.id}">
+                        <span>
+                            <strong>${escapeHtml(v.name)}</strong>
+                            ${cost ? `<span style="color:var(--grey-400);font-size:12px;"> · ${escapeHtml(cost)}</span>` : ''}
+                        </span>
+                    </label>`;
+            }).join('');
+        } catch (err) {
+            list.innerHTML = `<p style="color:#991b1b;font-size:13px;margin:0;">${escapeHtml(err.message)}</p>`;
+        }
+    };
+
+    document.getElementById('proposal-category')?.addEventListener('change', loadProposalVendors);
+
+    document.getElementById('btn-send-message')?.addEventListener('click', async () => {
         const content = document.getElementById('new-message').value.trim();
         if (!content) return;
         try {
-            await apiFetch(`/api/buildings/${bid}/messages`, {
+            await apiFetch('/api/portal/community/messages', {
                 method: 'POST',
-                body: JSON.stringify({ content })
+                body: JSON.stringify({ building_id: bid, content })
             });
-            document.getElementById('new-message').value = '';
             await renderCommunity(bid);
         } catch (err) {
             alert(err.message);
         }
+    });
+
+    document.getElementById('btn-send-proposal')?.addEventListener('click', async () => {
+        const title = document.getElementById('proposal-title').value.trim();
+        const content = document.getElementById('proposal-details').value.trim();
+        const category = document.getElementById('proposal-category').value || null;
+        const vendor_ids = [...document.querySelectorAll('#proposal-vendors input[data-proposal-vendor]:checked')]
+            .map((box) => Number(box.value))
+            .filter((id) => Number.isInteger(id));
+        if (!title) return alert('Add a short title for the change you want.');
+        if (vendor_ids.length === 1) return alert('Select at least two vendors for a vote, or none for Support / Oppose.');
+        try {
+            await apiFetch('/api/portal/community/proposals', {
+                method: 'POST',
+                body: JSON.stringify({ building_id: bid, title, content, category, vendor_ids })
+            });
+            await renderCommunity(bid);
+        } catch (err) {
+            alert(err.message);
+        }
+    });
+
+    document.querySelectorAll('.btn-proposal-choice').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            try {
+                await apiFetch(`/api/portal/community/proposals/${btn.dataset.proposalId}/ballot`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ choice: btn.dataset.choice })
+                });
+                await renderCommunity(bid);
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+    });
+
+    document.querySelectorAll('[data-community-vendor-vote]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            if (btn.disabled) return;
+            try {
+                await apiFetch(`/api/portal/votes/${btn.dataset.communityVendorVote}/ballot`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ option_id: Number(btn.dataset.optionId) })
+                });
+                await renderCommunity(bid);
+            } catch (err) {
+                alert(err.message);
+            }
+        });
     });
 }
 

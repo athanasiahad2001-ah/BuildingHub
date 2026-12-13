@@ -722,6 +722,360 @@ app.get('/api/portal/home', verifyToken, async (req, res) => {
     }
 });
 
+// Portal community (must be before /api/portal/:category)
+app.get('/api/portal/community', verifyToken, async (req, res) => {
+    try {
+        if (req.user.role === 'admin') {
+            return res.status(403).json({ error: 'Community board is for residents. Use Buildings to manage votes.' });
+        }
+
+        const buildings = await pool.query(
+            `SELECT DISTINCT b.id, b.name
+             FROM apartments a
+             JOIN buildings b ON b.id = a.building_id
+             WHERE a.owner_user_id = $1
+             ORDER BY b.name`,
+            [req.user.userId]
+        );
+        if (!buildings.rows.length) {
+            return res.json({ buildingId: null, buildingName: null, buildings: [], data: [] });
+        }
+
+        const requestedBuildingId = req.query.building_id ? Number(req.query.building_id) : null;
+        const allowedIds = new Set(buildings.rows.map((b) => b.id));
+        const buildingId = allowedIds.has(requestedBuildingId)
+            ? requestedBuildingId
+            : buildings.rows[0].id;
+        const buildingName = buildings.rows.find((b) => b.id === buildingId)?.name || null;
+
+        const messages = await pool.query(
+            `SELECT m.id, m.building_id, m.user_id, m.content, m.created_at,
+                    m.message_type, m.proposal_title, m.proposal_category, m.vote_id,
+                    u.username, u.full_name,
+                    vv.status AS vote_status, vv.title AS vote_title, vv.deadline AS vote_deadline,
+                    COALESCE(support.cnt, 0)::int AS support_count,
+                    COALESCE(oppose.cnt, 0)::int AS oppose_count,
+                    my.choice AS my_proposal_choice
+             FROM messages m
+             JOIN users u ON u.id = m.user_id
+             LEFT JOIN vendor_votes vv ON vv.id = m.vote_id
+             LEFT JOIN (
+                SELECT message_id, COUNT(*)::int AS cnt
+                FROM proposal_ballots WHERE choice = 'support' GROUP BY message_id
+             ) support ON support.message_id = m.id
+             LEFT JOIN (
+                SELECT message_id, COUNT(*)::int AS cnt
+                FROM proposal_ballots WHERE choice = 'oppose' GROUP BY message_id
+             ) oppose ON oppose.message_id = m.id
+             LEFT JOIN proposal_ballots my
+                ON my.message_id = m.id AND my.user_id = $2
+             WHERE m.building_id = $1
+             ORDER BY m.created_at DESC
+             LIMIT 100`,
+            [buildingId, req.user.userId]
+        );
+
+        const voteIds = [...new Set(messages.rows.map((m) => m.vote_id).filter(Boolean))];
+        const voteBundles = {};
+        for (const voteId of voteIds) {
+            voteBundles[voteId] = await fetchVoteBundle(voteId, { currentUserId: req.user.userId });
+        }
+
+        const data = messages.rows.map((row) => ({
+            ...row,
+            vote: row.vote_id ? voteBundles[row.vote_id] : null
+        }));
+
+        res.json({
+            buildingId,
+            buildingName,
+            buildings: buildings.rows,
+            data
+        });
+    } catch (err) {
+        console.error('Portal community error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.post('/api/portal/community/messages', verifyToken, async (req, res) => {
+    if (req.user.role === 'admin') {
+        return res.status(403).json({ error: 'Admins do not post in the resident community board.' });
+    }
+
+    const buildingId = Number(req.body.building_id);
+    const content = normalizeOptionalText(req.body.content, 2000);
+    if (!Number.isInteger(buildingId) || buildingId <= 0) {
+        return res.status(400).json({ error: 'building_id is required.' });
+    }
+    if (!content) return res.status(400).json({ error: 'Message content is required.' });
+
+    try {
+        const allowed = await userBelongsToBuilding(req.user.userId, buildingId);
+        if (!allowed) {
+            return res.status(403).json({ error: 'You can only post in buildings where you have an apartment.' });
+        }
+
+        const result = await pool.query(
+            `INSERT INTO messages (building_id, user_id, content, message_type)
+             VALUES ($1, $2, $3, 'chat')
+             RETURNING *`,
+            [buildingId, req.user.userId, content]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err) {
+        console.error('Post community message error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+app.post('/api/portal/community/proposals', verifyToken, async (req, res) => {
+    if (req.user.role === 'admin') {
+        return res.status(403).json({ error: 'Admins open vendor votes from Buildings; residents create community proposals.' });
+    }
+
+    const buildingId = Number(req.body.building_id);
+    const title = normalizeOptionalText(req.body.title, 200);
+    const content = normalizeOptionalText(req.body.content, 2000) || '';
+    const category = normalizeOptionalText(req.body.category, 50);
+    const vendorIds = Array.isArray(req.body.vendor_ids)
+        ? [...new Set(req.body.vendor_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))]
+        : [];
+    const deadlineRaw = normalizeOptionalText(req.body.deadline, 40);
+    const deadline = deadlineRaw ? new Date(deadlineRaw) : null;
+
+    if (!Number.isInteger(buildingId) || buildingId <= 0) {
+        return res.status(400).json({ error: 'building_id is required.' });
+    }
+    if (!title) return res.status(400).json({ error: 'Proposal title is required.' });
+    if (category && !VENDOR_CATEGORIES.includes(category)) {
+        return res.status(400).json({ error: 'Invalid proposal category.' });
+    }
+    if (deadlineRaw && Number.isNaN(deadline.getTime())) {
+        return res.status(400).json({ error: 'Invalid deadline.' });
+    }
+    if (vendorIds.length === 1) {
+        return res.status(400).json({ error: 'Pick at least two vendors to open a vote, or none for a Support / Oppose proposal.' });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const allowed = await userBelongsToBuilding(req.user.userId, buildingId);
+        if (!allowed) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ error: 'You can only propose changes for buildings where you have an apartment.' });
+        }
+
+        let voteId = null;
+        if (vendorIds.length >= 2) {
+            const voteInsert = await client.query(
+                `INSERT INTO vendor_votes (building_id, title, category, deadline, created_by)
+                 VALUES ($1, $2, $3, $4, $5)
+                 RETURNING id`,
+                [buildingId, title, category, deadline, req.user.userId]
+            );
+            voteId = voteInsert.rows[0].id;
+
+            for (let i = 0; i < vendorIds.length; i++) {
+                const vendorId = vendorIds[i];
+                const serves = await vendorServesBuilding(client, vendorId, buildingId);
+                if (!serves) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: `Vendor ${vendorId} is not available for this building.` });
+                }
+                const vendor = await client.query(
+                    `SELECT id, name, cost_amount, cost_unit, cost_notes, category
+                     FROM vendors WHERE id = $1 AND is_active = TRUE`,
+                    [vendorId]
+                );
+                if (!vendor.rows.length) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: `Vendor ${vendorId} was not found.` });
+                }
+                if (category && vendor.rows[0].category !== category) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: `Vendor ${vendor.rows[0].name} is not in category ${category}.` });
+                }
+
+                await client.query(
+                    `INSERT INTO vendor_vote_options (
+                        vote_id, vendor_id, label, cost_amount, cost_unit, cost_notes, sort_order
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+                    [
+                        voteId,
+                        vendorId,
+                        vendor.rows[0].name,
+                        vendor.rows[0].cost_amount,
+                        vendor.rows[0].cost_unit,
+                        vendor.rows[0].cost_notes,
+                        i
+                    ]
+                );
+            }
+        }
+
+        const messageBody = content
+            || (vendorIds.length >= 2
+                ? `Proposal to choose a ${category || 'service'} vendor.`
+                : `Proposal: ${title}`);
+
+        const msg = await client.query(
+            `INSERT INTO messages (
+                building_id, user_id, content, message_type, proposal_title, proposal_category, vote_id
+             ) VALUES ($1,$2,$3,'proposal',$4,$5,$6)
+             RETURNING *`,
+            [buildingId, req.user.userId, messageBody, title, category, voteId]
+        );
+
+        await client.query('COMMIT');
+        res.status(201).json({
+            message: msg.rows[0],
+            vote_id: voteId,
+            voting: voteId ? 'vendor' : 'support_oppose'
+        });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('Create community proposal error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    } finally {
+        client.release();
+    }
+});
+
+app.put('/api/portal/community/proposals/:id/ballot', verifyToken, async (req, res) => {
+    if (req.user.role === 'admin') {
+        return res.status(403).json({ error: 'Admins do not cast resident proposal ballots.' });
+    }
+
+    const messageId = Number(req.params.id);
+    const choice = String(req.body.choice || '').trim().toLowerCase();
+    if (!Number.isInteger(messageId) || messageId <= 0) {
+        return res.status(400).json({ error: 'Valid proposal id is required.' });
+    }
+    if (!['support', 'oppose'].includes(choice)) {
+        return res.status(400).json({ error: 'choice must be support or oppose.' });
+    }
+
+    try {
+        const msg = await pool.query(
+            `SELECT * FROM messages WHERE id = $1 AND message_type = 'proposal'`,
+            [messageId]
+        );
+        if (!msg.rows.length) return res.status(404).json({ error: 'Proposal not found.' });
+        if (msg.rows[0].vote_id) {
+            return res.status(400).json({ error: 'This proposal uses a vendor vote. Vote on the vendor options instead.' });
+        }
+
+        const allowed = await userBelongsToBuilding(req.user.userId, msg.rows[0].building_id);
+        if (!allowed) {
+            return res.status(403).json({ error: 'You can only vote on proposals for your building.' });
+        }
+
+        await pool.query(
+            `INSERT INTO proposal_ballots (message_id, user_id, choice)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (message_id, user_id)
+             DO UPDATE SET choice = EXCLUDED.choice, updated_at = CURRENT_TIMESTAMP`,
+            [messageId, req.user.userId, choice]
+        );
+
+        const counts = await pool.query(
+            `SELECT
+                COALESCE(SUM(CASE WHEN choice = 'support' THEN 1 ELSE 0 END), 0)::int AS support_count,
+                COALESCE(SUM(CASE WHEN choice = 'oppose' THEN 1 ELSE 0 END), 0)::int AS oppose_count
+             FROM proposal_ballots WHERE message_id = $1`,
+            [messageId]
+        );
+
+        res.json({
+            message_id: messageId,
+            my_choice: choice,
+            support_count: counts.rows[0].support_count,
+            oppose_count: counts.rows[0].oppose_count
+        });
+    } catch (err) {
+        console.error('Proposal ballot error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+// Keep legacy path used by older frontend builds
+app.post('/api/buildings/:buildingId/messages', verifyToken, async (req, res) => {
+    req.body = { ...(req.body || {}), building_id: Number(req.params.buildingId) };
+    // Reuse portal handler logic inline for residents
+    if (req.user.role === 'admin') {
+        return res.status(403).json({ error: 'Admins do not post in the resident community board.' });
+    }
+    const buildingId = Number(req.params.buildingId);
+    const content = normalizeOptionalText(req.body.content, 2000);
+    if (!content) return res.status(400).json({ error: 'Message content is required.' });
+    try {
+        const allowed = await userBelongsToBuilding(req.user.userId, buildingId);
+        if (!allowed) {
+            return res.status(403).json({ error: 'You can only post in buildings where you have an apartment.' });
+        }
+        const result = await pool.query(
+            `INSERT INTO messages (building_id, user_id, content, message_type)
+             VALUES ($1, $2, $3, 'chat')
+             RETURNING *`,
+            [buildingId, req.user.userId, content]
+        );
+        res.status(201).json(result.rows[0]);
+    } catch (err) {
+        console.error('Legacy post message error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
+// Read-only vendors for residents (must be before /api/portal/:category)
+app.get('/api/portal/vendors', verifyToken, async (req, res) => {
+    try {
+        if (req.user.role === 'admin') {
+            return res.status(403).json({ error: 'Use /api/admin/vendors for admin access.' });
+        }
+
+        const buildingId = Number(req.query.building_id);
+        const category = req.query.category ? String(req.query.category).trim() : '';
+        if (!Number.isInteger(buildingId) || buildingId <= 0) {
+            return res.status(400).json({ error: 'building_id is required.' });
+        }
+
+        const allowed = await userBelongsToBuilding(req.user.userId, buildingId);
+        if (!allowed) {
+            return res.status(403).json({ error: 'You can only view vendors for your building.' });
+        }
+
+        const params = [buildingId];
+        let categoryClause = '';
+        if (category && VENDOR_CATEGORIES.includes(category)) {
+            params.push(category);
+            categoryClause = `AND v.category = $${params.length}`;
+        }
+
+        const result = await pool.query(
+            `SELECT v.id, v.name, v.category, v.contact_person, v.phone, v.email,
+                    v.cost_amount, v.cost_unit, v.cost_notes, v.is_active
+             FROM vendors v
+             WHERE v.is_active = TRUE
+               ${categoryClause}
+               AND (
+                    NOT EXISTS (SELECT 1 FROM vendor_buildings vb0 WHERE vb0.vendor_id = v.id)
+                    OR EXISTS (
+                        SELECT 1 FROM vendor_buildings vb1
+                        WHERE vb1.vendor_id = v.id AND vb1.building_id = $1
+                    )
+               )
+             ORDER BY v.category, LOWER(v.name)`,
+            params
+        );
+        res.json({ categories: VENDOR_CATEGORIES, data: result.rows });
+    } catch (err) {
+        console.error('Portal vendors error:', err.message);
+        res.status(500).json({ error: 'Database server error.' });
+    }
+});
+
 // Portal vendor votes (must be before /api/portal/:category)
 app.get('/api/portal/votes', verifyToken, async (req, res) => {
     try {

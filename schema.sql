@@ -124,6 +124,34 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS message_type VARCHAR(20) NOT NULL DEFAULT 'chat';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS proposal_title VARCHAR(200);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS proposal_category VARCHAR(50);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS vote_id INTEGER;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'messages_message_type_check'
+    ) THEN
+        ALTER TABLE messages
+            ADD CONSTRAINT messages_message_type_check
+            CHECK (message_type IN ('chat', 'proposal'));
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS proposal_ballots (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    choice VARCHAR(20) NOT NULL CHECK (choice IN ('support', 'oppose')),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (message_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS messages_building_id_idx ON messages (building_id);
+CREATE INDEX IF NOT EXISTS proposal_ballots_message_id_idx ON proposal_ballots (message_id);
+
 CREATE TABLE IF NOT EXISTS vendors (
     id SERIAL PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
@@ -228,3 +256,17 @@ CREATE INDEX IF NOT EXISTS vendor_votes_building_id_idx ON vendor_votes (buildin
 CREATE INDEX IF NOT EXISTS vendor_votes_status_idx ON vendor_votes (status);
 CREATE INDEX IF NOT EXISTS vendor_vote_options_vote_id_idx ON vendor_vote_options (vote_id);
 CREATE INDEX IF NOT EXISTS vendor_vote_ballots_vote_id_idx ON vendor_vote_ballots (vote_id);
+
+-- Link community proposals to vendor votes (after vendor_votes exists)
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'messages_vote_id_fkey'
+    ) THEN
+        ALTER TABLE messages
+            ADD CONSTRAINT messages_vote_id_fkey
+            FOREIGN KEY (vote_id) REFERENCES vendor_votes(id) ON DELETE SET NULL;
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS messages_vote_id_idx ON messages (vote_id);

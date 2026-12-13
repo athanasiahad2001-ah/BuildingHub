@@ -66,7 +66,15 @@ function loadEnv(filePath) {
          EXISTS (
            SELECT 1 FROM information_schema.tables
            WHERE table_schema = 'public' AND table_name = 'vendor_buildings'
-         ) AS vendor_buildings_table`
+         ) AS vendor_buildings_table,
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_name = 'messages' AND column_name = 'message_type'
+         ) AS messages_proposal_cols,
+         EXISTS (
+           SELECT 1 FROM information_schema.tables
+           WHERE table_schema = 'public' AND table_name = 'proposal_ballots'
+         ) AS proposal_ballots_table`
     );
     console.log(`Schema OK on ${envPath}:`, checks.rows[0]);
   } catch (err) {
