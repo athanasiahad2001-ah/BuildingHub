@@ -799,29 +799,39 @@ async function populateVendorFormSelects() {
     if (buildingWrap) {
         const buildings = await apiFetch('/api/buildings');
         buildingWrap.innerHTML = `
-            <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:500;cursor:pointer;">
+            <label class="vendor-buildings-all">
                 <input type="checkbox" id="vendor-building-all" checked>
-                All buildings
+                Select all / All buildings
             </label>
-            ${buildings.map((b) => `
-                <label style="display:flex;align-items:center;gap:8px;margin:0 0 6px;font-weight:400;cursor:pointer;">
-                    <input type="checkbox" data-vendor-building value="${b.id}" disabled>
-                    ${escapeHtml(b.name)}
-                </label>`).join('') || '<p style="font-size:13px;color:var(--grey-400);margin:0;">No buildings yet.</p>'}`;
+            <div class="vendor-buildings-grid">
+                ${buildings.map((b) => `
+                    <label>
+                        <input type="checkbox" data-vendor-building value="${b.id}" disabled>
+                        ${escapeHtml(b.name)}
+                    </label>`).join('') || '<p style="font-size:13px;color:var(--grey-400);margin:0;grid-column:1 / -1;">No buildings yet.</p>'}
+            </div>`;
 
         const allBox = buildingWrap.querySelector('#vendor-building-all');
         allBox?.addEventListener('change', () => {
             if (allBox.checked) setVendorBuildingSelection([]);
             else {
-                const first = buildingWrap.querySelector('input[data-vendor-building]');
-                setVendorBuildingSelection(first ? [Number(first.value)] : []);
+                // Unchecking "all" selects every building individually (still multi-checkable)
+                const allIds = [...buildingWrap.querySelectorAll('input[data-vendor-building]')]
+                    .map((box) => Number(box.value))
+                    .filter((id) => Number.isInteger(id) && id > 0);
+                setVendorBuildingSelection(allIds.length ? allIds : []);
             }
         });
         buildingWrap.querySelectorAll('input[data-vendor-building]').forEach((box) => {
             box.addEventListener('change', () => {
                 const selected = readVendorBuildingIds();
-                if (!selected.length) setVendorBuildingSelection([]);
-                else setVendorBuildingSelection(selected);
+                const total = buildingWrap.querySelectorAll('input[data-vendor-building]').length;
+                // If every building is checked, treat as "all buildings"
+                if (selected.length === 0 || selected.length === total) {
+                    setVendorBuildingSelection([]);
+                } else {
+                    setVendorBuildingSelection(selected);
+                }
             });
         });
     }
